@@ -27,10 +27,10 @@
 | **grim** | Capturas de pantalla |
 | **greetd + tuigreet** | Pantalla de inicio de sesión (en **tty1**, o **tty7** en Gentoo OpenRC), si no conservas tu gestor actual |
 | **pipewire + wireplumber** | Audio |
-| **JetBrainsMono Nerd Font** | Fuente de la barra y la terminal |
-| Firefox, mpv, zathura, imv, btop | Navegador, video, PDF, imágenes, monitor |
+| **JetBrainsMono Nerd Font** (opcional) | Fuente de la barra y la terminal; si se omite, se usa otra fuente disponible o `monospace` |
+| Firefox (opcional), mpv, zathura, imv, btop | Navegador, video, PDF, imágenes, monitor |
 
-El instalador tiene **un solo modo**: instala todo lo de la tabla, compila dwl y dwlb, aplica tu configuración y configura el inicio de sesión.
+El instalador instala todo lo de la tabla, compila dwl y dwlb, aplica tu configuración y configura el inicio de sesión. Firefox y Nerd Fonts se pueden omitir con las opciones descritas abajo; por defecto se instala todo como antes.
 
 Además deja listo:
 
@@ -46,7 +46,7 @@ Además deja listo:
 
 ### Fedora y Nobara
 
-- Fedora no empaqueta **JetBrainsMono Nerd Font**: el instalador la descarga de la [release oficial de Nerd Fonts](https://github.com/ryanoasis/nerd-fonts/releases) a `~/.local/share/fonts`.
+- Fedora no empaqueta **JetBrainsMono Nerd Font**: por defecto el instalador la descarga de la [release oficial de Nerd Fonts](https://github.com/ryanoasis/nerd-fonts/releases) a `~/.local/share/fonts`. Con `--without-nerd-fonts` no se descarga y se usa JetBrains Mono normal o `monospace` si no hay otra fuente.
 - El instalador también instala **`patch`** y **`perl-interpreter`**. Sin `patch` el parche IPC de dwl no se aplica y la barra no marca el tag activo.
 - `lf` no siempre está en los repositorios de Fedora. Si falta, el instalador avisa; instálalo a mano (`sudo dnf install lf` o desde un COPR).
 - **Envoltorio `dwl`:** en Fedora y Nobara el binario real queda como `/usr/local/bin/dwl-bin`, y `/usr/local/bin/dwl` ejecuta `dwl-session`. Con greetd, la sesión la lanza `dwl-session` directamente; el envoltorio sirve si lanzas `dwl` por nombre desde una consola. Para recompilar dwl en Fedora usa **`dwl-rebuild`** (ver [Personalizar](#personalizar-tu-escritorio)), no `make install`.
@@ -59,7 +59,7 @@ Además deja listo:
 ### Debian
 
 - Las dependencias salen de `apt`. Si la versión no trae wlroots 0.20, el instalador lo compila desde fuente.
-- **Firefox:** se instala `firefox-esr`.
+- **Firefox:** por defecto se instala `firefox-esr`; si APT no lo ofrece (por ejemplo, Ubuntu), se instala como snap. Con `--without-firefox` no se instala ni se consulta snap, y un Firefox existente se conserva.
 - **Audio:** se instala **`pipewire-bin`**, que trae el servidor de PipeWire. El paquete `pipewire` solo trae las librerías. Sin `pipewire-bin` la barra no muestra el volumen (aparece `VOL 0%`). Esto está corregido desde la 1.0.23.
 
 ### Devuan
@@ -81,7 +81,7 @@ Además deja listo:
 - **systemd:** reutiliza las unidades de `greetd`, `seatd` y `dbus`, y guarda el keymap en `/etc/vconsole.conf`. greetd usa tty1.
 - `seatd` se instala con el USE flag **`server`** y usa el grupo **`seat`**. Si `elogind` ya está instalado se utiliza para `loginctl`; si no, no se instala testing automáticamente y tuigreet queda sin botones de apagado/reinicio.
 - Los flags necesarios de `seatd`, `dbus`, PipeWire y WirePlumber se añaden de forma idempotente a `/etc/portage/package.use` (o a `zz-dwl` si es un directorio), sin sobrescribir la configuración existente. PipeWire usa **`sound-server`** y **`pipewire-alsa`**; si no se pueden activar, se avisa y no se desactivan automáticamente. WirePlumber se adapta a `elogind` o `systemd` según el init.
-- Antes de cada transacción de `emerge` se ejecuta **`--pretend`**. En modo interactivo se usa `--ask` para revisar los cambios; con `DWL_NONINTERACTIVE=1` se usa `--ask=n` y la simulación queda en el log. Se prefiere **`www-client/firefox-bin`** si Portage lo muestra visible y, si no, se usa `www-client/firefox`.
+- Antes de cada transacción de `emerge` se ejecuta **`--pretend`**. En modo interactivo se usa `--ask` para revisar los cambios; con `DWL_NONINTERACTIVE=1` se usa `--ask=n` y la simulación queda en el log. Por defecto se prefiere **`www-client/firefox-bin`** si Portage lo muestra visible y, si no, se usa `www-client/firefox`. Con `--without-firefox` no se selecciona ningún paquete de Firefox.
 - **GURU es opcional:** si ya está habilitado, se sincroniza. `lf` y `brightnessctl` solo se instalan cuando Portage los muestra visibles; suelen requerir keywords de testing. Si no lo están, se omiten con un aviso y `lf` tendrás que instalarlo aparte para `Super+R`.
 - **Funtoo no está soportado:** comparte herramientas con Gentoo, pero sus repositorios y paquetes no se consideran equivalentes y el proyecto está archivado.
 
@@ -156,13 +156,36 @@ chmod +x install-dwl.sh
 ./install-dwl.sh
 ```
 
+### Componentes opcionales
+
+En modo interactivo el instalador pregunta **“Instalar Firefox?”** y **“Instalar Nerd Fonts?”**. Responde **s** o pulsa Enter para instalar; responde **n** para omitir. También puedes indicar la omisión al lanzarlo:
+
+```bash
+# No instalar Firefox; Super+B usara otro navegador o wmenu
+./install-dwl.sh --without-firefox
+
+# No instalar ni descargar Nerd Fonts
+./install-dwl.sh --without-nerd-fonts
+
+# Ambas opciones, o mediante variables de entorno
+DWL_SKIP_FIREFOX=1 DWL_SKIP_NERD_FONTS=1 ./install-dwl.sh
+```
+
+Omitir Firefox **no desinstala** un navegador que ya tengas ni elimina `Super+B`. El instalador busca navegadores principales ya instalados (Chromium, Chrome, Brave, Opera, Vivaldi, Edge y otros) y usa el primero disponible; si Firefox se omite, prioriza esas alternativas. Si solo existe Firefox ya instalado, puede usarlo. Si no encuentra ningún navegador, `Super+B` abre `wmenu-run` y se muestra un aviso.
+
+**Si omites Nerd Fonts, la barra y la terminal se verán peor estéticamente**, porque pueden faltar sus iconos. Omitirla tampoco elimina fuentes existentes: si no hay Nerd Fonts, dwlb y foot usan JetBrains Mono normal cuando está disponible y, en caso contrario, `monospace`. Nerd Fonts no es necesaria para compilar dwl.
+
 > **Modo no interactivo:** define `DWL_NONINTERACTIVE=1` para que el instalador
 > use los valores por defecto (teclado `latam`, zona `America/Bogota`, sin kernel
 > nuevo, conservar el gestor de sesión actual) y no haga preguntas. Es útil para
-> automatizar la instalación (p. ej. dentro de la ISO).
+> automatizar la instalación (p. ej. dentro de la ISO). Sin opciones de omisión,
+> Firefox y Nerd Fonts se instalan por defecto; las opciones anteriores se pueden
+> combinar con este modo.
 >
 > ```bash
 > DWL_NONINTERACTIVE=1 ./install-dwl.sh
+> # o, por ejemplo, sin Firefox:
+> DWL_NONINTERACTIVE=1 DWL_SKIP_FIREFOX=1 ./install-dwl.sh
 > ```
 >
 > `./install-dwl.sh --help` muestra el uso y sale sin tocar el sistema.
@@ -180,6 +203,8 @@ En este orden:
 | **Espacio libre** | Solo pregunta si hay menos de 20 GB libres en `/`: `s` para continuar, `N` para cancelar |
 | **Teclado** | `1` Inglés (us) · `2` Español de España (es) · `3` Latinoamericano (latam) — por defecto `3` |
 | **País o zona horaria** | Escribe tu país (`Colombia`, `México`, `Costa Rica`, `Argentina`, `España`, `Chile`, `Perú`…) o la zona directa (`America/Bogota`). Por defecto `America/Bogota` |
+| **Instalar Firefox?** *(opcional)* | `s` o Enter (por defecto) lo instala; `n` lo omite y `Super+B` usa otro navegador disponible o `wmenu` |
+| **Instalar Nerd Fonts?** *(opcional)* | `s` o Enter (por defecto) la instala; `n` la omite y la barra y la terminal se verán peor estéticamente |
 | **Kernel** *(solo Void)* | Pregunta si buscar e instalar el **kernel más reciente** de los repos. Si hay una serie nueva, se instala **junto** al actual (no lo reemplaza) y se activa al reiniciar |
 | **Gestor de sesión** *(si ya tienes uno)* | Pregunta si cambiarlo por **greetd + tuigreet**. `N` (por defecto) lo conserva y tendrás que elegir **dwl** en su menú. Si lo cambias y tienes una sesión gráfica abierta, el cambio se aplica **al reiniciar** |
 
@@ -302,7 +327,7 @@ La tecla **Super** es la de Windows (⌘ en teclados de Mac). Lista completa en 
 |---|---|
 | `Super` + `D` | Lanzador (**wmenu**) |
 | `Super` + `Enter` / `Super` + `T` | Terminal (**foot**) |
-| `Super` + `B` | Firefox |
+| `Super` + `B` | Navegador principal detectado; si no hay ninguno, `wmenu-run` |
 | `Super` + `R` | Gestor de archivos (**lf**) |
 | `Super` + `Q` | Cerrar ventana |
 | `Super` + `J` / `K` | Siguiente / anterior ventana |
@@ -398,7 +423,7 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 | Arch: `[colors]: invalid section name` en foot | Usa una versión del instalador igual o posterior a la 1.0.20, o cambia en `~/.config/foot/foot.ini` la línea `[colors]` por `[colors-dark]` |
 | Fedora: `Falta 'patch'` o la barra no marca el tag activo | `sudo dnf install -y patch perl-interpreter` y vuelve a correr el instalador |
 | Fedora: `No se instalo: lf` (o `greetd`, `tuigreet`) | Instálalo a mano con `sudo dnf install <paquete>` o desde un COPR. Mira el nombre exacto con `dnf search <paquete>` |
-| Fedora: la barra no tiene iconos o usa otra fuente | Comprueba con `fc-list \| grep -i "JetBrainsMono Nerd"`. Si no sale, la descarga falló: instala la fuente a mano en `~/.local/share/fonts` y ejecuta `fc-cache -f` |
+| Fedora: la barra no tiene iconos o usa otra fuente | Si usaste `--without-nerd-fonts`, es el comportamiento previsto. Para recuperar los iconos, vuelve a ejecutarlo sin esa opción o instala JetBrainsMono Nerd Font en `~/.local/share/fonts` y ejecuta `fc-cache -f` |
 | Fedora: greetd o tuigreet fallan al arrancar | Revisa SELinux con `sudo ausearch -m avc -ts recent` y el log con `journalctl -u greetd -b` |
 | Falla al instalar los paquetes en **musl** o **aarch64** (Void) | Esos sistemas **no tienen** repositorio multilib: el instalador ya lo tiene en cuenta; si aun así falla, quita `void-repo-nonfree void-repo-multilib void-repo-multilib-nonfree` de la línea de `xbps-install` y vuelve a ejecutarlo |
 | `steam` no aparece en XBPS | Resincroniza (`sudo xbps-install -Sy`) y comprueba los repos con `xbps-query -Rs steam` |
@@ -416,7 +441,7 @@ sh tests/devuan-tests.sh
 sh tests/gentoo-tests.sh
 ```
 
-Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección de Firefox y el VT. CI ejecuta ambas suites con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
+Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. CI ejecuta ambas suites con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
 
 **Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo:** las pruebas con mocks no sustituyen una VM limpia con OpenRC y otra con systemd; esa validación sigue pendiente. Funtoo no está soportado.
 

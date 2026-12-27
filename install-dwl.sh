@@ -7,6 +7,62 @@ set +e
 VERSION="1.0.44"
 BUILD="revision: soporte Devuan (sysvinit, OpenRC y runit)"
 
+DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
+DWL_SKIP_NERD_FONTS=${DWL_SKIP_NERD_FONTS:-0}
+
+usage(){
+  cat <<'USO'
+Uso: ./install-dwl.sh [--without-firefox] [--without-nerd-fonts] [--help]
+
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
+Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
+Funtoo no esta soportado: el proyecto esta archivado.
+Es interactivo: pregunta teclado, zona horaria, kernel (Void), si instalar
+Firefox y Nerd Fonts, y gestor de sesion. Sin Nerd Fonts, la barra y la
+terminal se veran peor esteticamente.
+Requiere sudo y conexion a internet. Al terminar pide reiniciar.
+
+Opciones:
+  --without-firefox       No instala Firefox; Super+B usara otro navegador
+                          existente o wmenu si no hay ninguno.
+                          No desinstala un Firefox que ya exista.
+  --without-nerd-fonts    No instala ni descarga Nerd Fonts. Sin sus iconos,
+                          la barra y la terminal se veran peor esteticamente;
+                          si no hay otra fuente, dwlb y foot usan monospace.
+  --help, -h              Muestra este texto y sale sin tocar el sistema.
+
+Variables útiles (opcionales):
+  DWL_SKIP_FIREFOX=1      Equivale a --without-firefox.
+  DWL_SKIP_NERD_FONTS=1   Equivale a --without-nerd-fonts.
+  DWL_NONINTERACTIVE=1    Responde con los valores por defecto (teclado latam,
+                          America/Bogota, sin kernel nuevo y conservar el gestor
+                          de sesión actual); no omite los componentes opcionales
+                          salvo que uses las opciones o variables anteriores.
+USO
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --without-firefox|--skip-firefox)
+      DWL_SKIP_FIREFOX=1
+      shift
+      ;;
+    --without-nerd-fonts|--without-nerd-font|--skip-nerd-fonts)
+      DWL_SKIP_NERD_FONTS=1
+      shift
+      ;;
+    *)
+      printf 'Opcion no reconocida: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
 # Rutas reales por defecto. Los prefijos permiten probar las funciones Devuan
 # contra un root temporal, sin instalar paquetes ni tocar el sistema.
 DWL_DEVUAN_ETC=${DWL_DEVUAN_ETC:-/etc}
@@ -16,27 +72,6 @@ DWL_DEVUAN_LOCAL=${DWL_DEVUAN_LOCAL:-/usr/local}
 DWL_DEVUAN_RUN=${DWL_DEVUAN_RUN:-/run}
 DWL_DEVUAN_PROC=${DWL_DEVUAN_PROC:-/proc}
 DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
-
-# --help: muestra uso y sale (sin tocar el sistema)
-case "${1:-}" in
-  --help|-h)
-    cat <<'USO'
-Uso: ./install-dwl.sh [--help]
-
-Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
-Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
-Funtoo no esta soportado: el proyecto esta archivado.
-Es interactivo: pregunta teclado, zona horaria, kernel (Void) y gestor de sesion.
-Requiere sudo y conexion a internet. Al terminar pide reiniciar.
-
-Variables utiles (opcionales):
-  DWL_NONINTERACTIVE=1  responde con los valores por defecto
-                        (teclado latam, America/Bogota, sin kernel nuevo,
-                         conservar gestor de sesion actual)
-USO
-    exit 0
-    ;;
-esac
 
 APT_LOCK="-o DPkg::Lock::Timeout=900"
 TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
@@ -88,6 +123,25 @@ confirm(){
   printf "  %s[?]%s %s [s/N]: " "$CYAN" "$R" "$1"
   read -r ANS
   case "$ANS" in s|S|y|Y|si|SI|yes|YES) return 0;; *) return 1;; esac
+}
+
+confirm_install(){
+  # Pregunta de instalacion: Enter/s instala; n omite. En modo no interactivo
+  # se instala por defecto, salvo que quien lo invoca ya pidio la omision.
+  if [ "${DWL_NONINTERACTIVE:-0}" = "1" ]; then
+    printf "  %s[?]%s %s [S/n]: (no interactivo -> SI)\n" "$CYAN" "$R" "$1"
+    return 0
+  fi
+  printf "  %s[?]%s %s [S/n]: " "$CYAN" "$R" "$1"
+  while :; do
+    ANS=""
+    read -r ANS
+    case "$ANS" in
+      ''|s|S|y|Y|si|SI|sí|SÍ|yes|YES) return 0 ;;
+      n|N|no|No|NO) return 1 ;;
+      *) printf 'Responde s (si) o n (no).\n' ;;
+    esac
+  done
 }
 
 DWLB_FONT_SIZE=10
@@ -425,6 +479,20 @@ if [ -n "$TZONE" ] && [ -f "/usr/share/zoneinfo/$TZONE" ]; then
   ok "Zona horaria: $TZONE"
 else
   warn "No encontre la zona '$TZIN'; se deja la que ya tenias"
+fi
+
+# Componentes opcionales: preguntar primero por su instalacion. Enter/s
+# instala; n omite. Las opciones de linea de comando o variables evitan la
+# pregunta y conservan la omision solicitada.
+if [ "$DWL_SKIP_FIREFOX" != "1" ] && ! confirm_install "Instalar Firefox?"; then
+  DWL_SKIP_FIREFOX=1
+  info "Firefox omitido; Super+B usara otro navegador disponible y un Firefox ya instalado se conserva"
+fi
+if [ "$DWL_SKIP_NERD_FONTS" != "1" ] && ! confirm_install "Instalar Nerd Fonts? Sin ella, la barra y la terminal se veran peor esteticamente"; then
+  DWL_SKIP_NERD_FONTS=1
+fi
+if [ "$DWL_SKIP_NERD_FONTS" = "1" ]; then
+  warn "Nerd Fonts omitida: sin sus iconos, la barra y la terminal se veran peor esteticamente; usaran una fuente de respaldo"
 fi
 
 # Un paquete es "disponible" si tiene candidato instalable. Ojo: apt-cache show puede
@@ -1752,9 +1820,67 @@ build_wlroots_fuente(){
   return 0
 }
 
+# Devuelve una lista de paquetes sin los nombres indicados. Las listas del
+# instalador son separadas por espacios y no contienen comodines.
+dwl_filter_packages(){
+  _dfp_packages=$1
+  shift
+  _dfp_result=""
+  # shellcheck disable=SC2086
+  for _dfp_package in $_dfp_packages; do
+    _dfp_keep=1
+    for _dfp_omit in "$@"; do
+      if [ "$_dfp_package" = "$_dfp_omit" ]; then
+        _dfp_keep=0
+        break
+      fi
+    done
+    if [ "$_dfp_keep" -eq 1 ]; then
+      _dfp_result="${_dfp_result:+$_dfp_result }$_dfp_package"
+    fi
+  done
+  printf '%s\n' "$_dfp_result"
+}
+
+# Elige el comando de Super+B entre los navegadores realmente instalados.
+# Si Firefox se omite, se prioriza otro navegador; Firefox ya existente queda
+# como ultimo recurso para no dejar el atajo sin funcion.
+dwl_browser_command(){
+  _dbc_alternatives="chromium chromium-browser google-chrome google-chrome-stable brave brave-browser opera opera-stable vivaldi vivaldi-stable microsoft-edge microsoft-edge-stable epiphany qutebrowser midori floorp librewolf"
+  if [ "${DWL_SKIP_FIREFOX:-0}" = "1" ]; then
+    _dbc_candidates="$_dbc_alternatives firefox firefox-esr"
+  else
+    _dbc_candidates="firefox firefox-esr $_dbc_alternatives"
+  fi
+  # shellcheck disable=SC2086
+  for _dbc_candidate in $_dbc_candidates; do
+    if command -v "$_dbc_candidate" >/dev/null 2>&1; then
+      printf '%s\n' "$_dbc_candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Nerd Fonts aporta iconos, pero no es necesaria para compilar dwl. Se usa si
+# ya esta disponible; si no, se prefiere JetBrains Mono normal y luego monospace.
+dwl_font_family(){
+  if fc-list 2>/dev/null | grep -qi 'JetBrainsMono Nerd'; then
+    printf '%s\n' 'JetBrainsMono Nerd Font'
+  elif fc-list 2>/dev/null | grep -qi 'JetBrains Mono'; then
+    printf '%s\n' 'JetBrains Mono'
+  else
+    printf '%s\n' 'monospace'
+  fi
+}
+
 # Nerd Font para Fedora y Debian: ninguna la empaqueta; se baja la release
 # oficial de Nerd Fonts a ~/.local/share/fonts (sin tocarla si ya existe).
 nerd_font_github(){
+  if [ "${DWL_SKIP_NERD_FONTS:-0}" = "1" ]; then
+    info "Nerd Fonts omitida; no se descargara"
+    return 0
+  fi
   NF_DIR="$REAL_HOME/.local/share/fonts/JetBrainsMonoNerd"
   if fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd"; then
     ok "JetBrainsMono Nerd Font ya instalada"
@@ -1845,6 +1971,9 @@ gentoo_greetd_vt(){
 }
 
 gentoo_firefox_package(){
+  if [ "${DWL_SKIP_FIREFOX:-0}" = "1" ]; then
+    return 0
+  fi
   if gentoo_visible www-client/firefox-bin; then
     printf '%s\n' www-client/firefox-bin
   else
@@ -1897,6 +2026,14 @@ if [ "$FAMILIA" = "void" ]; then
   info "Instalando paquetes base para Void Linux..."
   # shellcheck disable=SC2086
   VOID_PKGS="base-devel git libinput-devel wayland-devel wayland-protocols libxkbcommon-devel $VOID_WLR $VOID_BUILD libseat-devel seatd xorg-server-xwayland mesa-dri libdrm-devel pango-devel cairo-devel pixman-devel libgudev-devel fcft-devel tllist foot wmenu fastfetch pipewire wireplumber alsa-pipewire swaybg swaylock grim slurp wl-clipboard brightnessctl curl procps-ng nano nerd-fonts lf mpv zathura zathura-pdf-poppler xdg-utils imv chrony firefox btop cowsay dbus pciutils greetd tuigreet turnstile"
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    VOID_PKGS="$(dwl_filter_packages "$VOID_PKGS" firefox)"
+    info "Firefox omitido en Void"
+  fi
+  if [ "$DWL_SKIP_NERD_FONTS" = "1" ]; then
+    VOID_PKGS="$(dwl_filter_packages "$VOID_PKGS" nerd-fonts)"
+    info "Nerd Fonts omitida en Void"
+  fi
   # shellcheck disable=SC2086
   sudo xbps-install -Sy $VOID_PKGS || for p in $VOID_PKGS; do sudo xbps-install -Sy "$p" >/dev/null 2>&1 || warn "No se pudo instalar: $p"; done
   GREETER_USER="greetd"
@@ -1976,6 +2113,10 @@ elif [ "$FAMILIA" = "fedora" ]; then
     # Dependencias de compilacion (nombres comprobados en el indice de Fedora 43/44)
     FEDORA_PKGS="$FEDORA_PKGS meson ninja-build libffi-devel expat-devel libxml2-devel systemd-devel libglvnd-devel mesa-libEGL-devel mesa-libgbm-devel vulkan-loader-devel vulkan-headers libxcb-devel xcb-util-wm-devel xcb-util-renderutil-devel xcb-util-image-devel xcb-util-errors-devel xcb-util-cursor-devel xcb-util-keysyms-devel xcb-util-devel xcb-util-xrm-devel libdisplay-info-devel libliftoff-devel hwdata libinput-devel libseat-devel libpciaccess-devel bison flex wayland-devel wayland-protocols-devel libxkbcommon-devel libdrm-devel pixman-devel glslang lcms2-devel"
   fi
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    FEDORA_PKGS="$(dwl_filter_packages "$FEDORA_PKGS" firefox)"
+    info "Firefox omitido en Fedora/Nobara"
+  fi
   # --skip-unavailable: un paquete que no existe en tu version no tumba la instalacion
   # shellcheck disable=SC2086
   sudo dnf install -y --skip-unavailable $FEDORA_PKGS || warn "dnf reporto errores (revisa la salida de arriba)"
@@ -2029,6 +2170,10 @@ elif [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
     swaybg swaylock grim slurp wl-clipboard brightnessctl lf mpv zathura zathura-pdf-poppler
     xdg-utils imv chrony firefox-esr btop cowsay dbus-daemon
     greetd tuigreet fonts-jetbrains-mono"
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    DEB_PKGS="$(dwl_filter_packages "$DEB_PKGS" firefox firefox-esr)"
+    info "Firefox omitido en Debian/Ubuntu/Devuan"
+  fi
   if [ "$FAMILIA" = "devuan" ]; then
     # El paquete Devuan/Debian libwlroots-0.20-dev declara una dependencia
     # dura en libsystemd-dev. No lo instalamos: compilamos wlroots con las
@@ -2085,18 +2230,23 @@ elif [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
     dpkg -s "$p" >/dev/null 2>&1 || warn "No se instalo: $p"
   done
 
-  # Firefox: si apt no lo trae (Ubuntu), se instala como snap
-  case " $DEB_OK " in
-    *" firefox-esr "*) ;;
-    *) if command -v snap >/dev/null 2>&1; then
-         if snap list firefox >/dev/null 2>&1; then ok "Firefox (snap) ya instalado"
-         else info "Instalando Firefox como snap..."
-              sudo snap install firefox >/dev/null 2>&1 || warn "No se pudo instalar Firefox (snap): Super+B no abrira nada"
-         fi
-       else
-         warn "Sin Firefox en apt ni snap: instalalo a mano (Super+B lo abre)"
-       fi ;;
-  esac
+  # Firefox: si apt no lo trae (Ubuntu), se instala como snap. Al omitirlo no
+  # se consulta ni se instala snap, y un Firefox existente no se desinstala.
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    info "Firefox omitido; no se instalara y Super+B usara otro navegador disponible"
+  else
+    case " $DEB_OK " in
+      *" firefox-esr "*) ;;
+      *) if command -v snap >/dev/null 2>&1; then
+           if snap list firefox >/dev/null 2>&1; then ok "Firefox (snap) ya instalado"
+           else info "Instalando Firefox como snap..."
+                sudo snap install firefox >/dev/null 2>&1 || warn "No se pudo instalar Firefox (snap): Super+B usara otro navegador o wmenu"
+           fi
+         else
+           warn "Sin Firefox en apt ni snap: instalalo a mano o Super+B usara otro navegador"
+         fi ;;
+    esac
+  fi
 
   nerd_font_github
 
@@ -2153,7 +2303,11 @@ elif [ "$FAMILIA" = "gentoo" ]; then
   }
 
   GENTOO_FIREFOX=$(gentoo_firefox_package)
-  info "Navegador Gentoo: $GENTOO_FIREFOX"
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    info "Firefox omitido en Gentoo; no se seleccionara ningun paquete"
+  else
+    info "Navegador Gentoo: $GENTOO_FIREFOX"
+  fi
 
   # Nombres comprobados contra el arbol oficial de Gentoo. Los paquetes
   # opcionales de GURU (lf y brightnessctl) se filtran igual que el resto.
@@ -2333,6 +2487,15 @@ else
   # Lista SIN wlroots: el nombre cambia cada serie (0.18 -> 0.19 -> 0.20...)
   ARCH_PKGS="base-devel git libinput wayland wayland-protocols libxkbcommon seatd xorg-xwayland mesa libdrm pango cairo pixman fcft tllist foot wmenu fastfetch pipewire wireplumber pipewire-alsa pipewire-pulse swaybg swaylock grim slurp wl-clipboard brightnessctl curl procps-ng nano ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols ttf-nerd-fonts-symbols-mono lf mpv zathura zathura-pdf-poppler xdg-utils imv chrony firefox btop cowsay dbus pciutils greetd greetd-tuigreet"
 
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    ARCH_PKGS="$(dwl_filter_packages "$ARCH_PKGS" firefox)"
+    info "Firefox omitido en Arch"
+  fi
+  if [ "$DWL_SKIP_NERD_FONTS" = "1" ]; then
+    ARCH_PKGS="$(dwl_filter_packages "$ARCH_PKGS" ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols ttf-nerd-fonts-symbols-mono)"
+    info "Nerd Fonts omitida en Arch"
+  fi
+
   # --- wlroots 0.20.x: la de los repos si existe, si no se compila desde fuente ---
   # (wlroots0.20 es el nombre del paquete de Arch en la serie 0.20; 0.19 y 0.18 no sirven a dwl)
   if wlr_repo_check; then
@@ -2494,20 +2657,33 @@ apply_patch "cerrar Super+Q" \
 apply_patch "sin flotantes (quita togglefloating de teclado y raton)" '/togglefloating/d'
 
 # 7) Atajos extra: se insertan AL PRINCIPIO de keys[] (dwl usa la primera
-#    coincidencia, asi que ganan a los de por defecto).
+#    coincidencia, asi que ganan a los de por defecto). Super+B siempre conserva
+#    una funcion: usa el navegador detectado o wmenu como respaldo.
+BROWSER_CMD="$(dwl_browser_command)"
+if [ -n "$BROWSER_CMD" ]; then
+  info "Super+B abrira el navegador: $BROWSER_CMD"
+else
+  BROWSER_CMD="wmenu-run"
+  warn "No se encontro un navegador instalado; Super+B abrira el lanzador wmenu"
+fi
 KEYS_FILE="$(mktemp 2>/dev/null || echo /tmp/dwl-keys.$$)"
 cat > "$KEYS_FILE" <<KEYS
 	{ MODKEY,                    XKB_KEY_f,           togglefullscreen, {0} },
-	{ MODKEY,                    XKB_KEY_b,           spawn,            SHCMD("firefox &") },
+KEYS
+printf '\t{ MODKEY,                    XKB_KEY_b,           spawn,            SHCMD("%s &") },\n' "$BROWSER_CMD" >> "$KEYS_FILE"
+cat >> "$KEYS_FILE" <<KEYS
 	{ MODKEY,                    XKB_KEY_r,           spawn,            SHCMD("foot -e lf &") },
 	{ MODKEY,                    XKB_KEY_t,           spawn,            {.v = termcmd} },
 	{ MODKEY,                    XKB_KEY_w,           spawn,            SHCMD("/usr/local/bin/dwlb-toggle") },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_w,           spawn,            SHCMD("/usr/local/bin/dwlb-flip") },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_e,           quit,             {0} },
 KEYS
+# Sustituir cualquier Super+B previo por el navegador seleccionado, sin
+# eliminar el atajo ni afectar a combinaciones con modificadores distintos.
 if grep -q '^static const Key keys\[\] = {' config.h; then
+  sed -i '/^[[:space:]]*{[[:space:]]*MODKEY,[[:space:]]*XKB_KEY_b,/d' config.h
   sed -i "/^static const Key keys\[\] = {/r $KEYS_FILE" config.h
-  ok "  config.h: atajos extra (Firefox, lf, barra, salir, tiling)"
+  ok "  config.h: atajos extra aplicados (Super+B: $BROWSER_CMD)"
 else
   warn "  config.h: no encontre el array keys[] (atajos extra omitidos)"
 fi
@@ -2647,10 +2823,12 @@ hdr "TEMA DE LA BARRA Y TERMINAL"
 # dwlb NO lee un archivo de config por si mismo: sus opciones van por linea
 # de comandos. /usr/local/bin/dwl-status-runner lee este archivo (una opcion
 # por linea, '#' = comentario) y se las pasa a dwlb al arrancar.
+DWL_FONT_FAMILY="$(dwl_font_family)"
+info "Fuente para dwlb y foot: $DWL_FONT_FAMILY"
 sudo -u "$REAL_USER" mkdir -p "$REAL_HOME/.config/dwlb"
 cat > "$REAL_HOME/.config/dwlb/config" <<EOF
 # Tema de la barra (dwlb). Colores RRGGBB o RRGGBBAA (AA = opacidad, bf = 75%).
--font "JetBrainsMono Nerd Font:size=$DWLB_FONT_SIZE"
+-font "$DWL_FONT_FAMILY:size=$DWLB_FONT_SIZE"
 -vertical-padding 6
 -no-bottom
 -tags 9 1 2 3 4 5 6 7 8 9
@@ -2690,7 +2868,7 @@ FOOT_COLORS_SEC="$(foot_colors_sec)"
 [ -f "$FOOT_INI" ] && [ ! -f "$FOOT_INI.bak" ] && cp "$FOOT_INI" "$FOOT_INI.bak"
 cat > "$FOOT_INI" <<EOF
 [main]
-font=JetBrainsMono Nerd Font:size=$DWLB_FONT_SIZE
+font=$DWL_FONT_FAMILY:size=$DWLB_FONT_SIZE
 
 $FOOT_COLORS_SEC
 background=1a1b26
@@ -2870,7 +3048,7 @@ cat > "$REAL_HOME/Atajos.txt" <<'ATAJ'
    Super + D                Lanzador de aplicaciones (wmenu)
    Super + Enter            Terminal (foot)
    Super + T                Terminal (foot)
-   Super + B                Firefox
+   Super + B                __BROWSER__
    Super + R                Gestor de archivos (lf)
    Super + Q                Cerrar la ventana
    Super + J / Super + K    Siguiente / anterior ventana
@@ -2914,6 +3092,8 @@ cat > "$REAL_HOME/Atajos.txt" <<'ATAJ'
    nano ~/Atajos.txt              Esta chuleta
 ------------------------------------------------
 ATAJ
+# Mantener Super+B en la chuleta y mostrar el comando realmente elegido.
+sed -i "s|__BROWSER__|$BROWSER_CMD|" "$REAL_HOME/Atajos.txt"
 sudo chown "$REAL_USER:$REAL_USER" "$REAL_HOME/Atajos.txt" 2>/dev/null
 ok "Chuleta de atajos en ~/Atajos.txt"
 
