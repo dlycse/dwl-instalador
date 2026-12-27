@@ -2,7 +2,7 @@
 
 > ### VERSIÓN 1.0.44
 > - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo/Funtoo** (Portage + OpenRC o systemd) y **Devuan** (APT/dpkg + sysvinit, OpenRC o runit).
-> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE) y Debian 13.7. **Devuan y Gentoo/Funtoo siguen pendientes de validación funcional en un equipo real**; las pruebas con mocks no sustituyen esa validación.
+> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo/Funtoo sigue pendiente de validación funcional en un equipo real**; las pruebas con mocks no sustituyen esa validación.
 > - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`; en Devuan también se compila desde fuente porque el paquete `libwlroots-0.20-dev` requiere `libsystemd-dev`, que no se instala. Con **libinput 1.33 o posterior**, la compilación aplica el parche upstream `34faf7a8` para compatibilizar `LIBINPUT_SWITCH_CAMERA_LENS_COVER` sin desactivar `-Werror`.
 > - **Sesión:** si ya tienes un gestor de sesión (SDDM, GDM, LightDM…), el instalador te pregunta si lo cambia por greetd + tuigreet o si lo conserva. En el segundo caso, elige **dwl** en el menú de sesiones.
 > - Se recomiendan **20 GB libres** para evitar errores de almacenamiento.
@@ -70,7 +70,7 @@ Además deja listo:
 - Con runit y sesión activa, greetd y los servicios base quedan **diferidos al siguiente arranque** mediante un wrapper SysV propio en `/etc/init.d`; runit-init lo ejecuta desde `rc2.d` antes de `runsvdir`. No se edita `/etc/runit/2`. Para impedir que la emulación SysV active por su cuenta esos servicios, se crean bloques `override-sysv.d/*.block` sin sobrescribir los existentes. El helper respeta `default.runsvdir` y el `/etc/service` seleccionado; si runit tiene `no.emulate.sysv`, está en el runlevel `solo`, no existe `/etc/runit/2` o `run_sysv_scripts` no permite verificar `override-sysv.d`, se avisa y no se afirma que el cambio esté activado. Durante APT con sesión abierta, una `policy-rc.d` temporal impide arranques y reinicios —incluidos los que consulta `trigger_sv` en las versiones que implementan esa comprobación— y se restaura al terminar. La interacción concreta con `trigger_sv`/`cpsv` de runit antigua sigue pendiente de validación en un equipo real.
 - El teclado guarda **XKB** en `/etc/default/keyboard` (`XKBLAYOUT="latam"` para el latinoamericano) y aplica la consola con `setupcon`; no se escribe `la-latin1` como `XKBLAYOUT` ni se fuerza `loadkeys` después. En OpenRC, si existe su servicio `keymaps`, se usa también `keymap="la-latin1"` en `/etc/conf.d/keymaps`.
 - La zona horaria se guarda en `/etc/localtime` y `/etc/timezone`. Si eliges conservar tu gestor, **greetd no se configura** y tu gestor actual se mantiene como fallback. En Devuan, si `tuigreet` no tiene candidato pero `greetd` sí está disponible, se puede usar el **`agreety` incluido en greetd**, únicamente con `--cmd`; si faltan `greetd` y ambos greeters y hay otro gestor, se conserva ese gestor en lugar de desactivarlo.
-- **Validación real pendiente:** las pruebas automatizadas comprueban detección, plantillas, enlaces y modo diferido con mocks, pero todavía no sustituyen una instalación y un reinicio en Devuan real.
+- **Validación funcional:** confirmada en un equipo Devuan real, incluida la instalación y el reinicio. Las pruebas automatizadas comprueban detección, plantillas, enlaces y modo diferido con mocks y complementan esa validación.
 
 ### Gentoo y Funtoo
 
@@ -414,7 +414,7 @@ sh tests/devuan-tests.sh
 
 Las pruebas no necesitan root ni instalan paquetes. Cubren la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. CI ejecuta las mismas pruebas con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
 
-**No son una validación funcional en Devuan real.** Antes de dar por terminado el soporte en hardware hay que instalar en una máquina Devuan, reiniciar con cada init y comprobar greetd, tuigreet, seatd, audio y el teclado.
+**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init.
 
 ---
 
