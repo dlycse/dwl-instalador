@@ -1,9 +1,9 @@
 # dwl-instalador
 
-> ### VERSIÓN 1.0.44
-> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd) y **Devuan** (APT/dpkg + sysvinit, OpenRC o runit). También detecta derivadas comunes de esas familias (ver **Derivadas**).
-> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo sigue pendiente de validación funcional en una VM limpia con OpenRC y systemd**; las pruebas con mocks no sustituyen esa validación. La detección de derivadas no equivale a validación funcional en cada distribución.
-> - **Artix y Funtoo no están soportados:** Artix usa OpenRC/runit y Funtoo no se da por compatible con la rama de Gentoo, cuyo proyecto está archivado.
+> ### VERSIÓN 1.0.45
+> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd), **Devuan** (APT/dpkg + sysvinit, OpenRC o runit), **Artix** (pacman + OpenRC, runit, s6 o dinit), **Alpine** (apk + OpenRC) y **Slackware** (slackpkg/installpkg + scripts rc.d). También detecta derivadas comunes de esas familias (ver **Derivadas**).
+> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo, Artix, Alpine y Slackware siguen pendientes de validación funcional en VM limpias con cada init**; las pruebas con mocks no sustituyen esa validación. La detección de derivadas no equivale a validación funcional en cada distribución.
+> - **Funtoo y los sistemas inmutables (ostree) no están soportados.** Las derivadas Artix/Alpine/Slackware no enumeradas se rechazan antes de instalar paquetes; la compatibilidad de las distribuciones base no se extiende automáticamente a cualquier derivada.
 > - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`; en Devuan también se compila desde fuente porque el paquete `libwlroots-0.20-dev` requiere `libsystemd-dev`, que no se instala. Con **libinput 1.33 o posterior**, la compilación aplica el parche upstream `34faf7a8` para compatibilizar `LIBINPUT_SWITCH_CAMERA_LENS_COVER` sin desactivar `-Werror`.
 > - **Sesión:** si ya tienes un gestor de sesión (SDDM, GDM, LightDM…), el instalador te pregunta si lo cambia por greetd + tuigreet o si lo conserva. En el segundo caso, elige **dwl** en el menú de sesiones.
 > - Se recomiendan **20 GB libres** para evitar errores de almacenamiento.
@@ -25,7 +25,7 @@
 | **lf** | Gestor de archivos en la terminal |
 | **swaybg** | Fondo de pantalla |
 | **grim** | Capturas de pantalla |
-| **greetd + tuigreet** | Pantalla de inicio de sesión (en **tty1**, o **tty7** en Gentoo OpenRC), si no conservas tu gestor actual |
+| **greetd + tuigreet** | Pantalla de inicio de sesión (en **tty1**, o **tty7** en Gentoo OpenRC, Artix, Alpine y Slackware), si no conservas tu gestor actual |
 | **pipewire + wireplumber** | Audio |
 | **JetBrainsMono Nerd Font** (opcional) | Fuente de la barra y la terminal; si se omite, se usa otra fuente disponible o `monospace` |
 | Firefox (opcional), mpv, zathura, imv, btop | Navegador, video, PDF, imágenes, monitor |
@@ -85,9 +85,14 @@ Además deja listo:
 - **GURU es opcional:** si ya está habilitado, se sincroniza. `lf` y `brightnessctl` solo se instalan cuando Portage los muestra visibles; suelen requerir keywords de testing. Si no lo están, se omiten con un aviso y `lf` tendrás que instalarlo aparte para `Super+R`.
 - **Funtoo no está soportado:** comparte herramientas con Gentoo, pero sus repositorios y paquetes no se consideran equivalentes y el proyecto está archivado.
 
-### Artix y otras distros sin systemd
+### Artix, Alpine y Slackware sin systemd
 
-Artix (OpenRC o runit) **no está soportado**. El instalador se detiene con un error claro al empezar, en vez de fallar a mitad de la instalación. La excepción es **Gentoo con OpenRC**, compatible desde la 1.0.43.
+- **Artix:** detecta el init real (`openrc-init`, `runit-init`/`runsvdir`, `s6-svscan` o `dinit`) y instala solamente las variantes nativas `*-openrc`, `*-runit`, `*-s6` o `*-dinit` disponibles. Usa `rc-update`/`rc-service`, los directorios `/etc/runit` y `/run/runit/service`, los bundles de `/etc/s6` con `s6`, o `/etc/dinit.d` con `dinitctl`. No reutiliza el bloque systemd de Arch ni instala otro init. Si `seatd-runit`/`elogind-runit` exponen `sv/logind`, o `seatd-dinit`/`elogind-dinit` exponen el bundle `logind`, se reutiliza ese nombre en lugar de crear una activación duplicada. Se instala y administra un solo nombre de chrony (`chrony` o `chronyd`, según el paquete nativo).
+- **Artix runit con una sesión abierta:** no se enlaza `default` directamente, porque `/run/runit/service` apunta al runlevel activo y runsvdir podría iniciar el servicio ya. El instalador guarda un hook por servicio en `/etc/runit/install-dwl-boot.d` y lo incluye de forma idempotente desde `/etc/runit/rc.local`, antes del próximo `runsvchdir`/`runsvdir`. La desactivación diferida usa el mismo mecanismo y no detiene el servicio actual; el helper manual sigue siendo la forma explícita de activarlo ahora.
+- **Alpine:** usa `apk` y OpenRC. Los subpaquetes de servicio, como `greetd-openrc`, `seatd-openrc` y `elogind-openrc`, se solicitan solo cuando el repositorio los ofrece; si faltan, se pueden crear definiciones OpenRC locales sin pisar las nativas.
+- **Slackware:** usa `slackpkg` para el repositorio configurado y `installpkg` para archivos `.txz`/`.tgz` suministrados por el administrador mediante `DWL_SLACKWARE_PACKAGES`. Las dependencias necesarias que no estén instaladas ni disponibles se señalan con un error antes de continuar; no se copian nombres de paquetes Arch. `seatd` se instala como proveedor de `libseat`, no como segundo daemon junto a `elogind`. greetd usa el mecanismo SBo `rc.4.greetd` → `rc.4.local`; el runlevel predeterminado pasa a 4 y el instalador no ejecuta `rc.greetd start`.
+- En Artix, Alpine y Slackware greetd usa **tty7** para conservar el agetty de tty1. Con una sesión abierta, runit programa el arranque mediante su hook nativo `rc.local` y s6 difiere `s6 live install`; en Slackware el cambio se aplica al entrar en runlevel 4 tras reiniciar, sin arrancar greetd desde el instalador.
+- Estas rutas tienen pruebas con mocks, pero **aún no están validadas en una matriz de VM con cada init y release**. No las considers una validación funcional completa hasta ejecutar esa matriz.
 
 ### Derivadas
 
@@ -101,7 +106,7 @@ La detección de una derivada **no equivale a compatibilidad probada**. Las deri
 
 **MX Linux** se detecta, pero no se anuncia como compatible con **sysvinit**: si no hay `systemd` activo se rechaza antes de `sudo`. **Los sistemas inmutables (ostree)**, como Fedora Silverblue o Kinoite, también se rechazan antes de `sudo` y sin instalar paquetes.
 
-Si otra distribución tiene `ID_LIKE` de una familia ya reconocida, el instalador la identifica y explica la limitación; no hace una instalación *best-effort* ni instala paquetes cuando no está entre las derivadas admitidas. **Artix** y **Funtoo** se rechazan explícitamente con su motivo. Así, una derivada incompatible se detiene antes de `sudo`, de las actualizaciones de APT/Portage o de cualquier otra operación de instalación.
+Si otra distribución tiene `ID_LIKE` de una familia ya reconocida, el instalador la identifica y explica la limitación; no hace una instalación *best-effort* ni instala paquetes cuando no está entre las derivadas admitidas. **Funtoo** se rechaza explícitamente; las derivadas de Artix, Alpine o Slackware que no tengan una lista específica validada también se rechazan. Así, una derivada incompatible se detiene antes de `sudo`, de las actualizaciones de APT/Portage o de cualquier otra operación de instalación.
 
 ---
 
@@ -164,7 +169,7 @@ chmod +x install-dwl.sh
 
 ### 4. Ejecutar el instalador
 
-**Desde una consola que no sea la VT de greetd** (tty1, o tty7 en Gentoo OpenRC; por ejemplo `Ctrl` + `Alt` + `F2`, o una terminal dentro de tu escritorio actual). Si lo lanzas desde esa VT, el script no toca esa consola en caliente y programa el cambio para el reinicio.
+**Desde una consola que no sea la VT de greetd** (tty1, o tty7 en Gentoo OpenRC, Artix, Alpine y Slackware; por ejemplo `Ctrl` + `Alt` + `F2`, o una terminal dentro de tu escritorio actual). Si lo lanzas desde esa VT, el script no toca esa consola en caliente y programa el cambio para el reinicio.
 
 ```bash
 ./install-dwl.sh
@@ -236,7 +241,7 @@ El reinicio **no es opcional**: los grupos nuevos (`_seatd` o `seat` y `video`) 
 
 ### Cuando vuelvas a arrancar
 
-- **Con greetd + tuigreet:** verás **tuigreet** (una pantalla de login en texto, en la **tty 1**, o en la **tty 7** si usas Gentoo OpenRC). Escribe tu usuario y contraseña.
+- **Con greetd + tuigreet:** verás **tuigreet** (una pantalla de login en texto, en la **tty 1**, o en la **tty 7** si usas Gentoo OpenRC, Artix, Alpine o Slackware). Escribe tu usuario y contraseña.
 - **Si conservaste tu gestor de sesión:** entra con él y elige **dwl** en el menú de sesiones.
 
 | Tecla (tuigreet) | Acción |
@@ -245,7 +250,7 @@ El reinicio **no es opcional**: los grupos nuevos (`_seatd` o `seat` y `video`) 
 | `F3` | Elegir otra sesión |
 | `F12` | Menú de apagar / reiniciar — **solo si hay `loginctl` usable** (en Void o Gentoo OpenRC sin elogind no aparece) |
 
-> ℹ️ Con greetd, las consolas `tty2`…`tty6` siguen con `agetty` normal. En Gentoo OpenRC, greetd usa `tty7` y se conserva `agetty.tty1`.
+> ℹ️ Con greetd, las consolas `tty2`…`tty6` siguen con `agetty` normal. En Gentoo OpenRC, Artix, Alpine y Slackware, greetd usa `tty7` y se conserva el agetty de tty1.
 
 ---
 
@@ -424,10 +429,10 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 |---|---|
 | dwl no arranca / pantalla en negro | Reinicia de verdad: `sudo reboot`. Casi siempre son los grupos `_seatd`/`seat`/`video` sin aplicar |
 | No puedes moverte / se colgó | `Ctrl` + `Alt` + `F2` para ir a una consola y ahí `sudo reboot` |
-| `tuigreet` no aparece | Está en la **tty 1** (o **tty 7** en Gentoo OpenRC). Mira el estado: Void/Devuan runit `sudo sv status greetd` · OpenRC `sudo rc-service greetd status` · Devuan sysvinit `sudo service greetd status` · Arch, Fedora, Debian y Gentoo systemd `systemctl status greetd` |
+| `tuigreet` no aparece | Está en la **tty 1**, o en la **tty 7** en Gentoo OpenRC, Artix, Alpine y Slackware. Mira el estado: Void/Devuan runit `sudo sv status greetd` · OpenRC `sudo rc-service greetd status` · Artix s6 `sudo s6 live status greetd` · Artix dinit `sudo dinitctl is-started greetd` · Slackware revisa `rc.4.local` y `inittab` y reinicia en runlevel 4 · Devuan sysvinit `sudo service greetd status` · systemd `systemctl status greetd` |
 | Vuelve el gestor de sesión viejo tras reiniciar (lightdm, gdm, sddm) | Desactívalo: `systemctl disable <gestor>` (Arch, Fedora, Debian y Gentoo systemd), `sudo rc-update del <gestor> default` (Gentoo OpenRC) o `sudo rm /var/service/<gestor>` (Void), y luego `sudo reboot` |
 | El instalador termina con `greetd NO arranco` | Revisa el log: Void `sudo tail -n 30 /var/log/greetd/current` · Gentoo OpenRC `sudo tail -n 30 /var/log/greetd.err.log` · Arch, Fedora, Debian y Gentoo systemd `journalctl -u greetd -b` |
-| El instalador se detiene con `Este instalador necesita systemd` | En Devuan se detecta y usa el init activo (sysvinit, OpenRC o runit), sin instalar systemd. Artix no está soportada; Gentoo OpenRC sí lo es desde la 1.0.43 |
+| El instalador se detiene con `Este instalador necesita systemd` | En Devuan se detecta y usa el init activo (sysvinit, OpenRC o runit), sin instalar systemd. Artix, Alpine y Slackware usan sus init nativos; Gentoo OpenRC también es compatible. Una derivada no enumerada se rechaza antes de instalar paquetes |
 | SDDM o GDM no muestran dwl | Revisa que exista `/usr/share/wayland-sessions/dwl.desktop`. Si no aparece, vuelve a ejecutar el instalador |
 | Fedora / Nobara: la sesión dwl no abre o se queda en negro | Comprueba `ls -l /usr/local/bin/dwl /usr/local/bin/dwl-bin`. `dwl` debe pesar unos 47 bytes (envoltorio) y `dwl-bin` unos 300 KB. Si `dwl-bin` es muy pequeño, vuelve a compilar con `dwl-rebuild` |
 | Arch: `error: no se ha encontrado el paquete` | Ya no debería pasar: el instalador comprueba cada paquete antes de instalarlo y solo omite los que no existen. Verás un aviso `No estan en los repos, se omiten: …` |
@@ -454,11 +459,13 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 sh tests/devuan-tests.sh
 sh tests/gentoo-tests.sh
 sh tests/distro-tests.sh
+sh tests/nonsystemd-tests.sh
+sh tests/slackware-tests.sh
 ```
 
-Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. La suite de distribuciones comprueba las familias y derivadas comunes, los requisitos de systemd/gestores, el rechazo de MX Linux sin systemd y de sistemas ostree, y que Artix o una derivada desconocida se rechazan antes de llamar a `sudo`, a un gestor de paquetes o a comandos de red. La suite de Gentoo también comprueba que el reintento de `emerge` no oculte su salida. CI ejecuta las tres suites con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
+Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. La suite de distribuciones comprueba las familias y derivadas comunes, los requisitos de systemd/gestores, el rechazo de MX Linux sin systemd y de sistemas ostree, y que las derivadas no enumeradas se rechazan antes de llamar a `sudo`, a un gestor de paquetes o a comandos de red. La suite `nonsystemd-tests.sh` cubre los cuatro init de Artix, Alpine OpenRC, los scripts y el runlevel de Slackware, la reutilización de aliases y bundles nativos (`logind`, `chrony`/`chronyd`), los hooks diferidos de runit y la conservación de hooks personalizados de Slackware. La suite `slackware-tests.sh` comprueba `slackpkg`, `installpkg`, las dependencias obligatorias y opcionales, y que `loginctl` no se confunde con elogind. CI ejecuta las cinco suites con `dash` y `bash`, además de las comprobaciones de sintaxis; ShellCheck queda como revisión informativa.
 
-**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo:** las pruebas con mocks no sustituyen una VM limpia con OpenRC y otra con systemd; esa validación sigue pendiente. Las pruebas con mocks no sustituyen una matriz de instalaciones en máquina virtual por familia e init; por tanto, «admitida» no significa «probada» para todas las configuraciones y la compatibilidad de derivadas sigue sujeta a validación en cada sistema. Artix, Funtoo y los sistemas inmutables ostree no están soportados.
+**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo, Artix, Alpine y Slackware:** las pruebas con mocks no sustituyen una VM limpia con cada init y release; esa validación sigue pendiente. Las pruebas con mocks no sustituyen una matriz de instalaciones en máquina virtual por familia e init; por tanto, «admitida» no significa «probada» para todas las configuraciones y la compatibilidad de derivadas sigue sujeta a validación en cada sistema. Funtoo y los sistemas inmutables ostree no están soportados.
 
 ---
 
@@ -481,4 +488,4 @@ Este instalador no reinventa nada: une y configura proyectos existentes.
 
 ---
 
-*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Devuan, Gentoo y sus derivadas comunes reconocidas. Artix y Funtoo no están soportados. Si encuentras un error, abre un issue en el repositorio.*
+*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Devuan, Gentoo, Artix, Alpine y Slackware, con las limitaciones de validación descritas arriba. Funtoo y las derivadas no enumeradas no están soportados. Si encuentras un error, abre un issue en el repositorio.*
