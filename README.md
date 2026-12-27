@@ -1,9 +1,9 @@
 # dwl-instalador
 
-> ### VERSIÓN 1.0.42
-> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), y **Debian** puro recomendado aunque puede funcionar en derivadas (apt + systemd).
-> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE) y Debian 13.7.
-> - **Fedora 43 y anteriores:** dwl necesita wlroots 0.20. Si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos).
+> ### VERSIÓN 1.0.43
+> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian** (apt + systemd) y **Gentoo/Funtoo** (Portage + OpenRC o systemd).
+> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE) y Debian 13.7. El soporte nuevo de **Gentoo/Funtoo en 1.0.43 está pendiente de prueba en un equipo Gentoo real**.
+> - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`.
 > - **Sesión:** si ya tienes un gestor de sesión (SDDM, GDM, LightDM…), el instalador te pregunta si lo cambia por greetd + tuigreet o si lo conserva. En el segundo caso, elige **dwl** en el menú de sesiones.
 > - Se recomiendan **20 GB libres** para evitar errores de almacenamiento.
 
@@ -34,8 +34,8 @@ El instalador tiene **un solo modo**: instala todo lo de la tabla, compila dwl y
 Además deja listo:
 
 - Los **repositorios** nonfree y multilib activados en **Void** (ver abajo).
-- La **zona horaria** (`/etc/localtime`, `TIMEZONE` en Void, y `chronyd` para la hora). Puedes escribir el país con espacios (`Costa Rica`, `Estados Unidos`).
-- El **teclado**, tanto en la consola (`KEYMAP`) como en dwl.
+- La **zona horaria** (`/etc/localtime`, `TIMEZONE` en Void, `/etc/timezone` en Gentoo OpenRC, y `chronyd` para la hora). Puedes escribir el país con espacios (`Costa Rica`, `Estados Unidos`).
+- El **teclado**, tanto en la consola (`KEYMAP` con systemd o `keymap` con OpenRC) como en dwl.
 - Atajos de teclado con **Super** como tecla principal (en dwl por defecto es Alt).
 - `~/Atajos.txt` con los atajos completos, en texto plano para leerla con `nano`.
 - Un fondo de pantalla por defecto en `~/Pictures/wallpaper.jpg` (anime 4K). Si ya tienes un fondo propio, el instalador no lo toca.
@@ -61,9 +61,19 @@ Además deja listo:
 - **Firefox:** se instala `firefox-esr`.
 - **Audio:** se instala **`pipewire-bin`**, que trae el servidor de PipeWire. El paquete `pipewire` solo trae las librerías. Sin `pipewire-bin` la barra no muestra el volumen (aparece `VOL 0%`). Esto está corregido desde la 1.0.23.
 
+### Gentoo y Funtoo
+
+- Usa **Portage** (`emerge` y `portageq`) y sincroniza los repositorios que ya tienes configurados. No añade overlays ni cambia `ACCEPT_KEYWORDS` automáticamente.
+- Busca **wlroots 0.20 por slot** (`gui-libs/wlroots:0.20`). Si no está visible, compila wlroots desde fuente con las dependencias de Portage.
+- **OpenRC:** crea `/etc/init.d/greetd`, habilita los servicios con `rc-update` y los administra con `rc-service`. También configura `dbus`, `seatd`, `chronyd` y el keymap en `/etc/conf.d/keymaps` (`keymap=...`). El servicio de `agetty` se llama `agetty.tty1`.
+- **systemd:** reutiliza las unidades de `greetd`, `seatd` y `dbus`, y guarda el keymap en `/etc/vconsole.conf`.
+- `seatd` se instala con el USE flag **`server`** y usa el grupo **`seat`**. Si `elogind` ya está instalado se utiliza para `loginctl`; si no, no se instala testing automáticamente y tuigreet queda sin botones de apagado/reinicio.
+- PipeWire intenta configurarse con **`sound-server`** y `pipewire-alsa`; si PulseAudio u otra configuración local lo impide, reintenta sin `sound-server`. WirePlumber se adapta a `elogind` o `systemd` según el init.
+- **GURU es opcional:** si ya está habilitado, se sincroniza. `lf` y `brightnessctl` solo se instalan cuando Portage los muestra visibles; suelen requerir keywords de testing. Si no lo están, se omiten con un aviso y `lf` tendrás que instalarlo aparte para `Super+R`.
+
 ### Artix y otras distros sin systemd
 
-Artix (OpenRC o runit) **no está soportado**. El instalador se detiene con un error claro al empezar, en vez de fallar a mitad de la instalación.
+Artix (OpenRC o runit) **no está soportado**. El instalador se detiene con un error claro al empezar, en vez de fallar a mitad de la instalación. La excepción es **Gentoo/Funtoo con OpenRC**, compatible desde la 1.0.43.
 
 ---
 
@@ -101,6 +111,9 @@ sudo pacman -S git nano # (habilita multilib con sudo nano /etc/pacman.conf)
 sudo dnf install -y git
 # Debian
 sudo apt install -y git
+# Gentoo y Funtoo
+sudo emerge --sync
+sudo emerge --ask dev-vcs/git
 ```
 
 ### 1. Clonar el repositorio
@@ -177,7 +190,7 @@ El reinicio **no es opcional**: los grupos nuevos (`_seatd` o `seat` y `video`) 
 |---|---|
 | `F2` | Cambiar el comando de la sesión |
 | `F3` | Elegir otra sesión |
-| `F12` | Menú de apagar / reiniciar — **solo si hay `loginctl`** (en Void sin elogind no aparece) |
+| `F12` | Menú de apagar / reiniciar — **solo si hay `loginctl` usable** (en Void o Gentoo OpenRC sin elogind no aparece) |
 
 > ℹ️ Con greetd, las consolas `tty2`…`tty6` siguen con `agetty` normal, por si necesitas entrar a una consola.
 
@@ -306,21 +319,21 @@ La tecla **Super** es la de Windows (⌘ en teclados de Mac). Lista completa en 
 
 | Archivo | Qué cambia | Cómo se aplica |
 |---|---|---|
-| `~/dwl/config.h` | **Atajos**, colores, reglas de ventanas, teclado | `dwl-rebuild` (Fedora y Nobara) o `cd ~/dwl && sudo make clean install` (Void, Arch y Debian) |
+| `~/dwl/config.h` | **Atajos**, colores, reglas de ventanas, teclado | `dwl-rebuild` (Fedora y Nobara) o `cd ~/dwl && sudo make clean install` (Void, Arch, Debian y Gentoo) |
 | `~/.config/dwlb/config` | Fuente, colores y tags (1–9) de la **barra** (una opción por línea) | Solo reinicia la sesión (no recompila) |
 | `~/.config/foot/foot.ini` | Colores y transparencia de la **terminal** (si ya existía, se guarda como `foot.ini.bak`) | Solo abre una terminal nueva |
 | `/usr/local/bin/dwlb-status` | Los bloques de estado de la barra (CPU, RAM, batería, volumen) | Solo reinicia la sesión |
 | `~/dwlb/config.h` | Valores compilados de dwlb | `dwlb-rebuild` |
 | `~/.config/lf/lfrc` | Gestor de archivos `lf` | Al reabrir `lf` |
 | `/usr/local/bin/dwl-session` | Variables y programas que arrancan con la sesión | Al reiniciar la sesión |
-| `/etc/greetd/config.toml` | Pantalla de login (greetd + tuigreet) | `sudo sv restart greetd` (Void) o `sudo systemctl restart greetd` (Arch, Fedora y Debian) |
+| `/etc/greetd/config.toml` | Pantalla de login (greetd + tuigreet) | `sudo sv restart greetd` (Void), `sudo rc-service greetd restart` (Gentoo OpenRC) o `sudo systemctl restart greetd` (Arch, Fedora, Debian y Gentoo systemd) |
 
 ### Ejemplo: cambiar un atajo de teclado
 
 ```bash
 nano ~/dwl/config.h                  # 1. edita la tecla
 dwl-rebuild                          # 2. recompila e instala (Fedora y Nobara)
-# En Void, Arch y Debian, en vez de dwl-rebuild:  cd ~/dwl && sudo make clean install
+# En Void, Arch, Debian y Gentoo, en vez de dwl-rebuild:  cd ~/dwl && sudo make clean install
 # 3. Super + Shift + E para salir y vuelve a entrar
 ```
 
@@ -358,14 +371,16 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 |---|---|
 | dwl no arranca / pantalla en negro | Reinicia de verdad: `sudo reboot`. Casi siempre son los grupos `_seatd`/`seat`/`video` sin aplicar |
 | No puedes moverte / se colgó | `Ctrl` + `Alt` + `F2` para ir a una consola y ahí `sudo reboot` |
-| `tuigreet` no aparece | Está en la **tty 1**. Mira el estado: Void `sudo sv status greetd` · Arch, Fedora y Debian `systemctl status greetd` |
-| Vuelve el gestor de sesión viejo tras reiniciar (lightdm, gdm, sddm) | Desactívalo: `systemctl disable <gestor>` (Arch, Fedora, Debian) o `sudo rm /var/service/<gestor>` (Void), y luego `sudo reboot` |
-| El instalador termina con `greetd NO arranco` | Revisa el log: Void `sudo tail -n 30 /var/log/greetd/current` · Arch, Fedora y Debian `journalctl -u greetd -b` |
-| El instalador se detiene con `Este instalador necesita systemd` | Tu distro no usa systemd (Artix con OpenRC o runit). No está soportada |
+| `tuigreet` no aparece | Está en la **tty 1**. Mira el estado: Void `sudo sv status greetd` · Gentoo OpenRC `sudo rc-service greetd status` · Arch, Fedora, Debian y Gentoo systemd `systemctl status greetd` |
+| Vuelve el gestor de sesión viejo tras reiniciar (lightdm, gdm, sddm) | Desactívalo: `systemctl disable <gestor>` (Arch, Fedora, Debian y Gentoo systemd), `sudo rc-update del <gestor> default` (Gentoo OpenRC) o `sudo rm /var/service/<gestor>` (Void), y luego `sudo reboot` |
+| El instalador termina con `greetd NO arranco` | Revisa el log: Void `sudo tail -n 30 /var/log/greetd/current` · Gentoo OpenRC `sudo tail -n 30 /var/log/greetd.err.log` · Arch, Fedora, Debian y Gentoo systemd `journalctl -u greetd -b` |
+| El instalador se detiene con `Este instalador necesita systemd` | Tu distro no usa systemd (Artix con OpenRC o runit). Artix no está soportada; Gentoo OpenRC sí lo es desde la 1.0.43 |
 | SDDM o GDM no muestran dwl | Revisa que exista `/usr/share/wayland-sessions/dwl.desktop`. Si no aparece, vuelve a ejecutar el instalador |
 | Fedora / Nobara: la sesión dwl no abre o se queda en negro | Comprueba `ls -l /usr/local/bin/dwl /usr/local/bin/dwl-bin`. `dwl` debe pesar unos 47 bytes (envoltorio) y `dwl-bin` unos 300 KB. Si `dwl-bin` es muy pequeño, vuelve a compilar con `dwl-rebuild` |
 | Arch: `error: no se ha encontrado el paquete` | Ya no debería pasar: el instalador comprueba cada paquete antes de instalarlo y solo omite los que no existen. Verás un aviso `No estan en los repos, se omiten: …` |
 | Arch: `wlroots` no está en los repos | Lo detecta solo (prueba `wlroots0.20`, `0.19`, `0.18`…). Si no hay ninguno, lo compila desde fuente |
+| Gentoo: Portage no muestra un paquete | Ejecuta `sudo emerge --sync` y revisa que el repositorio y las keywords estén configurados. El instalador no cambia `ACCEPT_KEYWORDS` ni añade GURU por ti |
+| Gentoo OpenRC: `greetd` no arranca | Comprueba `sudo rc-status -a`, `sudo rc-service greetd status` y `sudo tail -n 30 /var/log/greetd.err.log` |
 | Arch: `[colors]: invalid section name` en foot | Usa una versión del instalador igual o posterior a la 1.0.20, o cambia en `~/.config/foot/foot.ini` la línea `[colors]` por `[colors-dark]` |
 | Fedora: `Falta 'patch'` o la barra no marca el tag activo | `sudo dnf install -y patch perl-interpreter` y vuelve a correr el instalador |
 | Fedora: `No se instalo: lf` (o `greetd`, `tuigreet`) | Instálalo a mano con `sudo dnf install <paquete>` o desde un COPR. Mira el nombre exacto con `dnf search <paquete>` |
@@ -374,7 +389,7 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 | Falla al instalar los paquetes en **musl** o **aarch64** (Void) | Esos sistemas **no tienen** repositorio multilib: el instalador ya lo tiene en cuenta; si aun así falla, quita `void-repo-nonfree void-repo-multilib void-repo-multilib-nonfree` de la línea de `xbps-install` y vuelve a ejecutarlo |
 | `steam` no aparece en XBPS | Resincroniza (`sudo xbps-install -Sy`) y comprueba los repos con `xbps-query -Rs steam` |
 | Debian: la barra no muestra el volumen (`VOL 0%`) | Con la 1.0.23 o posterior ya se instala `pipewire-bin`. En versiones anteriores: `sudo apt install pipewire-bin wireplumber` y cierra sesión. Comprueba con `wpctl get-volume @DEFAULT_AUDIO_SINK@` |
-| El audio no va | Void `sudo sv status seatd pipewire` · Arch, Fedora y Debian `systemctl --user status pipewire wireplumber`, y reinicia la sesión |
+| El audio no va | Void `sudo sv status seatd pipewire` · Arch, Fedora y Debian `systemctl --user status pipewire wireplumber` · Gentoo: reinicia la sesión y comprueba `wpctl get-volume @DEFAULT_AUDIO_SINK@`; revisa los USE flags `sound-server` y `pipewire-alsa` |
 | La barra no marca el tag activo ni `[]=` | El parche IPC de dwl no se aplicó o no compiló (mira el aviso al instalar; en Fedora suele ser `patch` sin instalar). Sin él, la barra usa `-no-ipc` y los clics en los tags no funcionan. Usa `Super` + `1`…`9` |
 | Super+M o Super+Shift+T siguen cambiando el layout | Tu instalación es anterior a la 1.0.21. Vuelve a ejecutar el instalador y revisa `grep -n 'XKB_KEY_m' ~/dwl/config.h` (debe salir vacío) |
 
@@ -399,4 +414,4 @@ Este instalador no reinventa nada: une y configura proyectos existentes.
 
 ---
 
-*Hecho para Void Linux, Arch Linux, Fedora, Nobara y Debian. Si encuentras un error, abre un issue en el repositorio.*
+*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Gentoo y Funtoo. Si encuentras un error, abre un issue en el repositorio.*

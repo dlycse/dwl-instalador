@@ -1,6 +1,6 @@
 # ⌨️ Atajos de teclado — dwl + dwlb
 
-Lista de los atajos que **realmente configura** el instalador (**v1.0.42**). Si algo de aquí no coincide con tu equipo, tu copia del instalador es anterior: vuelve a ejecutarlo.
+Lista de los atajos que **realmente configura** el instalador (**v1.0.43**). Si algo de aquí no coincide con tu equipo, tu copia del instalador es anterior: vuelve a ejecutarlo.
 
 > **¿Qué es "Super"?** Es la tecla con el logo de **Windows** ⊞ (en teclados de Mac es **⌘ Command**).
 
@@ -10,7 +10,7 @@ Lista de los atajos que **realmente configura** el instalador (**v1.0.42**). Si 
 > nano ~/Atajos.txt
 > ```
 
-> ⚠️ **Estado de prueba:** los cambios de 1.0.23 a 1.0.41 están pendientes de prueba en cada distro. Los atajos marcados con *(pendiente de prueba)* no están confirmados en ningún equipo.
+> ⚠️ **Estado de prueba:** los cambios de 1.0.23 a 1.0.41 están pendientes de prueba en cada distro. Los atajos marcados con *(pendiente de prueba)* no están confirmados en ningún equipo. El soporte de Gentoo/Funtoo de 1.0.43 también está pendiente de prueba en hardware real.
 
 ---
 
@@ -49,6 +49,8 @@ Lista de los atajos que **realmente configura** el instalador (**v1.0.42**). Si 
 | `Super` + `T` | **Terminal** (foot), atajo alternativo |
 | `Super` + `B` | **Firefox** |
 | `Super` + `R` | **lf**, gestor de archivos (dentro de foot) |
+
+> En **Gentoo/Funtoo**, `lf` y `brightnessctl` pueden estar en **GURU** y requerir keywords de testing. Si el instalador los omite, instálalos aparte; `Super+R` necesita `lf`.
 
 ---
 
@@ -147,7 +149,7 @@ Lista de los atajos que **realmente configura** el instalador (**v1.0.42**). Si 
 ```bash
 nano ~/dwl/config.h               # 1. busca la tecla y cámbiala
 dwl-rebuild                       # 2. recompila e instala (Fedora y Nobara)
-# En Void, Arch y Debian, en vez de dwl-rebuild:  cd ~/dwl && sudo make clean install
+# En Void, Arch, Debian y Gentoo, en vez de dwl-rebuild:  cd ~/dwl && sudo make clean install
 # 3. Super + Shift + E para salir, y vuelve a entrar
 ```
 

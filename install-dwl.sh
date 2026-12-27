@@ -1,11 +1,11 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.42 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu)
+# install-dwl v1.0.43 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo/Funtoo)
 # ============================================================
 set +e
 
-VERSION="1.0.42"
-BUILD="revision: seguridad, backups, dwlb fijado, Nerd Font con checksum, CI"
+VERSION="1.0.43"
+BUILD="revision: soporte Gentoo (Portage, OpenRC/systemd, GURU opcional)"
 
 # --help: muestra uso y sale (sin tocar el sistema)
 case "${1:-}" in
@@ -13,7 +13,7 @@ case "${1:-}" in
     cat <<'USO'
 Uso: ./install-dwl.sh [--help]
 
-Instala dwl + dwlb en Void, Arch, Fedora/Nobara y Debian/Ubuntu.
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu y Gentoo/Funtoo.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void) y gestor de sesion.
 Requiere sudo y conexion a internet. Al terminar pide reiniciar.
 
@@ -109,15 +109,27 @@ case "${ID:-unknown}" in
   void) FAMILIA="void" ;;
   arch|manjaro|endeavouros|garuda|artix|archcraft|cachyos|arcolinux|parabola) FAMILIA="arch" ;;
   fedora|nobara) FAMILIA="fedora" ;;
+  gentoo|funtoo) FAMILIA="gentoo" ;;
   devuan) err "Devuan usa sysvinit, no systemd: este instalador no es compatible." ;;
   debian|ubuntu|linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx) FAMILIA="debian" ;;
-  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
+  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *gentoo*|*funtoo*) FAMILIA="gentoo" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
 esac
-[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora y Debian/Ubuntu (y derivadas)."
+[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu y Gentoo (y derivadas)."
 info "Distro detectada: ${ID:-unknown} (familia: $FAMILIA)"
-if [ "$FAMILIA" != "void" ] && [ ! -d /run/systemd/system ]; then
-  err "Este instalador necesita systemd (${ID:-tu distro} no lo usa: Artix con OpenRC/runit no esta soportado)."
+# systemd es obligatorio salvo Void (runit) y Gentoo (que puede usar OpenRC o systemd)
+case "$FAMILIA" in
+  void|gentoo) ;;
+  *) [ -d /run/systemd/system ] || err "Este instalador necesita systemd (${ID:-tu distro} no lo usa: Artix con OpenRC/runit no esta soportado)." ;;
+esac
+# Detectar el init REAL para el bloque final de greetd (Gentoo puede ser OpenRC o systemd)
+if [ -d /run/systemd/system ]; then INIT_SYS=systemd
+elif [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
+elif command -v rc-update >/dev/null 2>&1 || [ -x /sbin/rc-update ] || [ -x /usr/sbin/rc-update ]; then INIT_SYS=openrc
+elif [ "$FAMILIA" = "gentoo" ]; then
+  err "No detecte systemd ni OpenRC en Gentoo. No se puede configurar el inicio de sesion."
+else INIT_SYS=systemd
 fi
+info "Init detectado: $INIT_SYS"
 # ---------- wlroots: se busca en los repos de CADA distro ----------
 # dwl necesita la serie wlroots 0.20 (wlroots-0.20). En cada distro se busca
 # primero la 0.20.x mas reciente de sus repos (wlr_repo_check). Si no existe,
@@ -133,6 +145,8 @@ wlr_repo_check(){
     fedora) WLR_REPO_VER="$(dnf list --available wlroots-devel 2>/dev/null | awk '/^wlroots-devel\./{print $2; exit}')" ;;
     arch)   WLR_REPO_VER="$(pacman -Si "wlroots$WLR_SERIE" 2>/dev/null | awk -F': ' '/^Versi/{print $2; exit}')" ;;
     void)   WLR_REPO_VER="$(xbps-query -R "wlroots$WLR_SERIE-devel" -p pkgver 2>/dev/null | sed "s/^wlroots$WLR_SERIE-devel-//")" ;;
+    # Portage usa SLOTs: gui-libs/wlroots:0.20 (no "wlroots0.20").
+    gentoo) WLR_REPO_VER="$(portageq best_visible / "gui-libs/wlroots:$WLR_SERIE" 2>/dev/null | sed -e 's/:.*//' -e 's|.*/||' -e 's/^wlroots-//' -e 's/-r[0-9][0-9]*$//')" ;;
   esac
   case "$WLR_REPO_VER" in
     "$WLR_SERIE".*) return 0 ;;
@@ -151,6 +165,11 @@ if [ "$FAMILIA" = "debian" ]; then
   [ -d /run/systemd/system ] || err "Este instalador necesita systemd (tu sistema no lo usa)."
   info "Actualizando indice de APT..."
   sudo apt-get $APT_LOCK update -qq >/dev/null 2>&1 || warn "apt-get update reporto errores (revisa la red)"
+elif [ "$FAMILIA" = "gentoo" ]; then
+  command -v emerge >/dev/null 2>&1 || err "Falta emerge: instala Portage antes de ejecutar el instalador."
+  command -v portageq >/dev/null 2>&1 || err "Falta portageq: tu instalacion de Portage esta incompleta."
+  info "Sincronizando los repositorios de Portage..."
+  sudo emerge --sync >/dev/null 2>&1 || warn "emerge --sync reporto errores; se usara el indice ya existente"
 fi
 
 # ---------- Espacio libre ----------
@@ -213,6 +232,13 @@ if [ -n "$TZONE" ] && [ -f "/usr/share/zoneinfo/$TZONE" ]; then
       echo "TIMEZONE=\"$TZONE\"" | sudo tee -a /etc/rc.conf >/dev/null
     fi
     [ -d /etc/sv/chronyd ] && { sudo ln -sfn /etc/sv/chronyd /var/service/; sudo sv start chronyd >/dev/null 2>&1; }
+  elif [ "$INIT_SYS" = "openrc" ]; then
+    # OpenRC lee /etc/localtime y /etc/timezone; timedatectl/systemctl no existen.
+    printf '%s\n' "$TZONE" | sudo tee /etc/timezone >/dev/null
+    if [ -f /etc/init.d/chronyd ]; then
+      sudo rc-update add chronyd default >/dev/null 2>&1 || true
+      sudo rc-service chronyd restart >/dev/null 2>&1 || true
+    fi
   else
     sudo timedatectl set-timezone "$TZONE" 2>/dev/null || true
     sudo systemctl enable --now chronyd.service >/dev/null 2>&1 || sudo systemctl enable --now chrony.service >/dev/null 2>&1 || true
@@ -234,7 +260,7 @@ apt_disponible(){
 # (dwl aparece en su menu de sesion). Por defecto (Enter) se deja el que hay.
 DM_FOUND=""
 for DM in lightdm gdm gdm3 sddm xdm lxdm; do
-  if [ -L "/var/service/$DM" ] || [ -f "/usr/lib/systemd/system/$DM.service" ] || command -v "$DM" >/dev/null 2>&1; then
+  if [ -L "/var/service/$DM" ] || [ -f "/etc/init.d/$DM" ] || [ -f "/usr/lib/systemd/system/$DM.service" ] || [ -f "/lib/systemd/system/$DM.service" ] || command -v "$DM" >/dev/null 2>&1; then
     DM_FOUND="$DM_FOUND $DM"
   fi
 done
@@ -589,6 +615,210 @@ elif [ "$FAMILIA" = "debian" ]; then
   fi
   sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
 
+elif [ "$FAMILIA" = "gentoo" ]; then
+  hdr "PAQUETES - GENTOO / FUNTOO"
+  # ==================== GENTOO (Portage + OpenRC/systemd) ====================
+  # No se añade GURU ni se cambian ACCEPT_KEYWORDS automaticamente: solo se
+  # sincroniza GURU si ya esta habilitado. asi no se vuelca el sistema a testing.
+  GENTOO_GURU=0
+  if command -v eselect >/dev/null 2>&1; then
+    eselect repository list 2>/dev/null | awk '
+      $1 ~ /^\[[0-9]+\]$/ && $2 == "guru" {
+        for (i = 3; i <= NF; i++) if ($i == "*") found = 1
+      }
+      END { exit(found ? 0 : 1) }
+    ' && GENTOO_GURU=1
+  fi
+  if [ "$GENTOO_GURU" -eq 1 ]; then
+    info "Sincronizando GURU (repositorio ya configurado)..."
+    sudo emerge --sync guru >/dev/null 2>&1 || warn "No se pudo sincronizar GURU; se usara el indice existente"
+  else
+    info "GURU no esta habilitado; los paquetes exclusivo de GURU se omiten si no son visibles."
+  fi
+
+  # portageq best_visible respeta las keywords configuradas por el usuario.
+  # has_version permite conservar un paquete instalado aunque ya este enmascarado.
+  gentoo_visible(){
+    _gv="$(portageq best_visible / "$1" 2>/dev/null)"
+    [ -n "$_gv" ] && return 0
+    portageq has_version / "$1" >/dev/null 2>&1
+  }
+
+  # Nombres comprobados contra el arbol oficial de Gentoo. Los paquetes
+  # opcionales de GURU (lf y brightnessctl) se filtran igual que el resto.
+  GENTOO_PKGS="dev-build/make sys-devel/gcc dev-util/pkgconf dev-build/meson dev-build/ninja
+    dev-vcs/git app-arch/unzip net-misc/curl media-libs/fontconfig sys-process/procps
+    app-editors/nano sys-apps/pciutils sys-devel/patch dev-lang/perl x11-misc/xdg-utils
+    dev-libs/wayland dev-libs/wayland-protocols x11-libs/libxkbcommon dev-libs/libinput
+    x11-base/xwayland media-libs/mesa x11-libs/libdrm x11-libs/pango x11-libs/cairo
+    x11-libs/pixman dev-libs/libgudev media-libs/fcft dev-libs/tllist
+    gui-terms/foot gui-apps/wmenu app-misc/fastfetch
+    gui-apps/swaybg gui-apps/swaylock gui-apps/grim gui-apps/slurp gui-apps/wl-clipboard
+    media-video/mpv app-text/zathura app-text/zathura-pdf-poppler media-gfx/imv
+    net-misc/chrony www-client/firefox sys-process/btop games-misc/cowsay
+    app-misc/lf app-misc/brightnessctl"
+
+  # Dependencias adicionales para compilar wlroots si el slot 0.20 no esta
+  # disponible. Con wlroots de Portage, emerge ya resuelve sus dependencias.
+  GENTOO_WLR_BUILD="media-libs/libdisplay-info dev-libs/libliftoff sys-apps/hwdata
+    media-libs/libglvnd media-libs/lcms virtual/libudev virtual/udev
+    dev-util/wayland-scanner dev-libs/libffi dev-libs/expat dev-libs/libxml2
+    sys-devel/bison sys-devel/flex x11-libs/libpciaccess
+    dev-util/glslang media-libs/vulkan-loader dev-util/vulkan-headers
+    x11-libs/libxcb x11-libs/xcb-util-wm x11-libs/xcb-util-renderutil
+    x11-libs/xcb-util-image x11-libs/xcb-util-errors x11-libs/xcb-util-cursor
+    x11-libs/xcb-util-keysyms x11-libs/xcb-util x11-libs/xcb-util-xrm"
+  GENTOO_WLR=""
+  if wlr_repo_check; then
+    WLR_MODO=repo
+    GENTOO_WLR="gui-libs/wlroots:$WLR_SERIE"
+    ok "wlroots $WLR_REPO_VER disponible en Portage (slot $WLR_SERIE)"
+  else
+    WLR_MODO=fuente
+    warn "Portage no trae wlroots $WLR_SERIE.x: se compilara la version mas reciente desde fuente."
+    GENTOO_PKGS="$GENTOO_PKGS $GENTOO_WLR_BUILD"
+  fi
+
+  # Si el indice cambio durante la sincronizacion, no se fuerza un slot que ya
+  # no es visible: se cae al camino de compilacion desde fuente.
+  if [ "$WLR_MODO" = "repo" ] && ! gentoo_visible "$GENTOO_WLR"; then
+    WLR_MODO=fuente
+    GENTOO_WLR=""
+    GENTOO_PKGS="$GENTOO_PKGS $GENTOO_WLR_BUILD"
+    warn "El slot wlroots $WLR_SERIE ya no esta visible: se compilara desde fuente."
+  fi
+
+  # Estos paquetes son imprescindibles para el instalador o para el login
+  # elegido. Los demás se omiten individualmente si no existen en tus repos.
+  GENTOO_REQUIRED="sys-auth/seatd sys-apps/dbus media-video/pipewire media-video/wireplumber"
+  [ "$USE_GREETD" = "1" ] && GENTOO_REQUIRED="$GENTOO_REQUIRED gui-libs/greetd gui-apps/tuigreet"
+  [ "$WLR_MODO" = "repo" ] && GENTOO_REQUIRED="$GENTOO_REQUIRED $GENTOO_WLR"
+  for p in $GENTOO_REQUIRED; do
+    gentoo_visible "$p" || err "Portage no muestra el paquete obligatorio $p. Revisa los repositorios y ACCEPT_KEYWORDS."
+  done
+
+  GENTOO_OK=""; GENTOO_NO=""
+  for p in $GENTOO_PKGS; do
+    if gentoo_visible "$p"; then GENTOO_OK="$GENTOO_OK $p"; else GENTOO_NO="$GENTOO_NO $p"; fi
+  done
+  [ -n "$GENTOO_NO" ] && warn "Paquetes no visibles en Portage, se omiten:$GENTOO_NO"
+
+  # seatd necesita USE=server para instalar el demonio y sus servicios.
+  # Con OpenRC se usa elogind solo si ya esta instalado; no se instala testing
+  # automaticamente. Sin logind, seatd sigue funcionando pero tuigreet no tendra
+  # botones de apagado/reinicio mediante loginctl.
+  if [ "$INIT_SYS" = "systemd" ]; then
+    GENTOO_SEATD="sys-auth/seatd[server,systemd]"
+    GENTOO_DBUS="sys-apps/dbus[systemd]"
+    GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,systemd]"
+    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[systemd]"
+    GENTOO_WIREPLUMBER="media-video/wireplumber[systemd]"
+  elif portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
+    GENTOO_SEATD="sys-auth/seatd[server,elogind]"
+    GENTOO_DBUS="sys-apps/dbus[elogind]"
+    GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,elogind]"
+    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[elogind]"
+    GENTOO_WIREPLUMBER="media-video/wireplumber[elogind]"
+  else
+    GENTOO_SEATD="sys-auth/seatd[server]"
+    GENTOO_DBUS="sys-apps/dbus"
+    GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa]"
+    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire"
+    GENTOO_WIREPLUMBER="media-video/wireplumber"
+    warn "No hay elogind instalado: seatd se instalara sin logind y tuigreet ira sin botones de power."
+  fi
+  GENTOO_INSTALL="$GENTOO_OK $GENTOO_SEATD $GENTOO_DBUS $GENTOO_PIPEWIRE $GENTOO_WIREPLUMBER"
+  [ -n "$GENTOO_WLR" ] && GENTOO_INSTALL="$GENTOO_INSTALL $GENTOO_WLR"
+  if [ "$USE_GREETD" = "1" ]; then
+    GENTOO_INSTALL="$GENTOO_INSTALL gui-libs/greetd gui-apps/tuigreet"
+  fi
+
+  info "Instalando paquetes para Gentoo con Portage..."
+  # --newuse es necesario para activar server/elogind/systemd en paquetes ya
+  # instalados. Si una atom falla, se reintenta uno por uno como en las demás
+  # familias para que un paquete opcional no tumbe toda la instalacion.
+  # Noglob evita que los corchetes de los atoms con USE flags se expandan.
+  set -f
+  # shellcheck disable=SC2086
+  if ! sudo emerge --ask=n --verbose --update --deep --newuse $GENTOO_INSTALL; then
+    warn "emerge no pudo instalar todo junto; reintentando paquete por paquete"
+    for p in $GENTOO_INSTALL; do
+      sudo emerge --ask=n --verbose --update --deep --newuse "$p" >/dev/null 2>&1 \
+        || warn "No se pudo instalar: $p"
+    done
+  fi
+  set +f
+
+  # Si PulseAudio u otra configuracion local impide sound-server, se reintenta
+  # PipeWire sin ese flag. No se obliga a desinstalar PulseAudio automaticamente.
+  if ! portageq has_version / 'media-video/pipewire[sound-server]' >/dev/null 2>&1; then
+    warn "No se pudo activar sound-server; se reintentara PipeWire sin ese flag"
+    sudo emerge --ask=n --verbose --update --deep --newuse "$GENTOO_PIPEWIRE_FALLBACK" >/dev/null 2>&1 \
+      || warn "No se pudo instalar PipeWire con la configuracion alternativa"
+  fi
+  for c in pipewire wireplumber wpctl; do
+    command -v "$c" >/dev/null 2>&1 || warn "Audio: falta '$c' despues de emerge"
+  done
+
+  for c in git make pkg-config gcc curl unzip fc-list meson ninja; do
+    command -v "$c" >/dev/null 2>&1 || err "Falta '$c' despues de emerge. Revisa los errores de Portage."
+  done
+  if [ "$WLR_MODO" = "repo" ]; then
+    pkg-config --exists "wlroots-$WLR_SERIE" 2>/dev/null \
+      || err "Portage no instalo wlroots-$WLR_SERIE visible para pkg-config."
+  fi
+  if [ "$USE_GREETD" = "1" ]; then
+    command -v greetd >/dev/null 2>&1 || err "greetd no se instalo; no se puede configurar el login."
+    command -v tuigreet >/dev/null 2>&1 || err "tuigreet no se instalo; no se puede configurar el login."
+  fi
+
+  nerd_font_github
+
+  # Servicios base: OpenRC y systemd se eligen por el init real, no por el
+  # paquete de init que tenga instalado el sistema.
+  if [ "$INIT_SYS" = "openrc" ]; then
+    for SVC in dbus elogind seatd chronyd; do
+      if [ -f "/etc/init.d/$SVC" ]; then
+        sudo rc-update add "$SVC" default >/dev/null 2>&1 || warn "No se pudo habilitar $SVC en OpenRC"
+        sudo rc-service "$SVC" start >/dev/null 2>&1 || warn "No se pudo iniciar $SVC con OpenRC"
+        ok "Servicio OpenRC configurado: $SVC"
+      elif [ "$SVC" = "dbus" ] || [ "$SVC" = "seatd" ]; then
+        err "Falta /etc/init.d/$SVC: revisa los USE flags de $SVC en Portage."
+      else
+        warn "No existe el servicio OpenRC $SVC (opcional)"
+      fi
+    done
+  else
+    sudo systemctl enable --now dbus.service >/dev/null 2>&1 || true
+    sudo systemctl enable --now seatd.service >/dev/null 2>&1 || true
+    if [ -f /usr/lib/systemd/system/elogind.service ] || [ -f /lib/systemd/system/elogind.service ]; then
+      sudo systemctl enable --now elogind.service >/dev/null 2>&1 || true
+    fi
+    sudo systemctl enable --now chronyd.service >/dev/null 2>&1 || sudo systemctl enable --now chrony.service >/dev/null 2>&1 || true
+  fi
+
+  GREETER_USER="greetd"
+  SEAT_GROUP="seat"
+
+  # Keymap de consola: OpenRC usa keymap= en /etc/conf.d/keymaps;
+  # systemd usa KEYMAP= en /etc/vconsole.conf.
+  if [ "$INIT_SYS" = "openrc" ]; then
+    if grep -q '^[[:space:]]*keymap[[:space:]]*=' /etc/conf.d/keymaps 2>/dev/null; then
+      sudo sed -i "s|^[[:space:]]*keymap[[:space:]]*=.*|keymap=\"$KB_CONSOLE\"|" /etc/conf.d/keymaps
+    elif grep -q '^[[:space:]]*KEYMAP[[:space:]]*=' /etc/conf.d/keymaps 2>/dev/null; then
+      sudo sed -i "s|^[[:space:]]*KEYMAP[[:space:]]*=.*|keymap=\"$KB_CONSOLE\"|" /etc/conf.d/keymaps
+    else
+      printf '\nkeymap="%s"\n' "$KB_CONSOLE" | sudo tee -a /etc/conf.d/keymaps >/dev/null
+    fi
+  else
+    if grep -q '^KEYMAP=' /etc/vconsole.conf 2>/dev/null; then
+      sudo sed -i "s|^KEYMAP=.*|KEYMAP=$KB_CONSOLE|" /etc/vconsole.conf
+    else
+      echo "KEYMAP=$KB_CONSOLE" | sudo tee -a /etc/vconsole.conf >/dev/null
+    fi
+  fi
+  sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
+
 else
   hdr "PAQUETES - ARCH LINUX"
   # ==================== ARCH LINUX ====================
@@ -674,6 +904,10 @@ if [ "$WLR_MODO" = fuente ]; then
     tail -n 25 "$WLR_LOG" 2>/dev/null
     err "No se pudo compilar wlroots $WLR_TAG. Mira el registro completo en $WLR_LOG"
   fi
+  # /usr/local no siempre esta en el camino de pkg-config de Gentoo y de otras
+  # distros; se exporta tambien para la compilacion posterior de dwl y dwlb.
+  PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig:/usr/local/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  export PKG_CONFIG_PATH
   pkg-config --atleast-version="$WLR_SERIE.0" "wlroots-$WLR_SERIE" 2>/dev/null || err "pkg-config no encuentra wlroots-$WLR_SERIE tras compilarlo."
 fi
 
@@ -1289,13 +1523,16 @@ if [ "$USE_GREETD" = 1 ]; then
 # Si hay sesion en marcha NO se paran: matarian la sesion. En ese caso
 # lo hace el helper dwl-enable-greetd en el apagado/arranque.
 for DM in lightdm gdm gdm3 sddm xdm lxdm; do
-  if [ -L "/var/service/$DM" ] || [ -f "/usr/lib/systemd/system/$DM.service" ] || command -v "$DM" >/dev/null 2>&1; then
+  if [ -L "/var/service/$DM" ] || [ -f "/etc/init.d/$DM" ] || [ -f "/usr/lib/systemd/system/$DM.service" ] || [ -f "/lib/systemd/system/$DM.service" ] || command -v "$DM" >/dev/null 2>&1; then
     if [ "${IN_SESSION:-0}" -eq 1 ]; then
       warn "Hay $DM instalado: se desactivara al reiniciar (no ahora, para no cortar tu sesion)"
     else
       info "Desactivando $DM (en su lugar se usa greetd)..."
       if [ "$FAMILIA" = "void" ]; then
         sudo sv down "$DM" >/dev/null 2>&1; sudo rm -f "/var/service/$DM"
+      elif [ "$INIT_SYS" = "openrc" ]; then
+        sudo rc-update del "$DM" default >/dev/null 2>&1 || true
+        sudo rc-service "$DM" stop >/dev/null 2>&1 || true
       else
         sudo systemctl disable --now "$DM.service" >/dev/null 2>&1
       fi
@@ -1321,7 +1558,7 @@ done
 if [ -n "$TUIGREET_BIN" ]; then
   ok "Greeter: $TUIGREET_BIN"
 else
-  warn "No se localiza tuigreet; se usara 'tuigreet' a secas (puede fallar con el PATH de runit)"
+  warn "No se localiza tuigreet; se usara 'tuigreet' a secas (puede fallar con el PATH del servicio)"
   TUIGREET_BIN="tuigreet"
 fi
 
@@ -1333,13 +1570,18 @@ sudo mkdir -p /var/lib/greetd /etc/greetd
 sudo chown "$GREETER_USER:$GREETER_USER" /var/lib/greetd 2>/dev/null
 sudo chmod 700 /var/lib/greetd
 
-# --- 3) FIX 5: botones de power solo si hay loginctl ---
-if command -v loginctl >/dev/null 2>&1; then
+# --- 3) FIX 5: botones de power solo si hay loginctl usable ---
+# En OpenRC, un binario loginctl de systemd instalado pero inactivo no sirve:
+# se exige elogind instalado para habilitar esos botones.
+if [ "$INIT_SYS" = "openrc" ] && ! portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
+  POWER_FLAGS=""
+  warn "OpenRC sin elogind: tuigreet va sin botones de power"
+elif command -v loginctl >/dev/null 2>&1; then
   POWER_FLAGS="--power-shutdown 'loginctl poweroff' --power-reboot 'loginctl reboot'"
   ok "loginctl presente: tuigreet con botones de apagar/reiniciar"
 else
   POWER_FLAGS=""
-  warn "Sin loginctl (Void sin elogind): tuigreet va sin botones de power"
+  warn "Sin loginctl: tuigreet va sin botones de power"
 fi
 
 # --- 4) /etc/greetd/config.toml ---
@@ -1499,9 +1741,77 @@ EN
   fi
   fi   # <- fin del MODO ACTIVO (DEFERRED=0)
 
+elif [ "$FAMILIA" = "gentoo" ] && [ "$INIT_SYS" = "openrc" ]; then
+
+  # --- 6c) OpenRC (Gentoo/Funtoo) ---
+  # El ebuild oficial de greetd instala la unidad de systemd, pero no un
+  # script de OpenRC. Creamos uno propio con ruta absoluta y registro en /var/log.
+  sudo tee /etc/init.d/greetd >/dev/null <<EOF
+#!/sbin/openrc-run
+description="greetd login manager"
+command="$GREETD_BIN"
+command_args="-c /etc/greetd/config.toml"
+command_background=true
+pidfile="/run/greetd.pid"
+output_log="/var/log/greetd.out.log"
+error_log="/var/log/greetd.err.log"
+
+depend() {
+  after dbus elogind seatd
+}
+EOF
+  sudo chmod 755 /etc/init.d/greetd
+  ok "Script OpenRC creado en /etc/init.d/greetd"
+
+  # Desactivar otros gestores solo en el proximo arranque. Si hay una sesion
+  # activa no se detienen ahora: asi no se corta la sesion del usuario.
+  for DMX in lightdm gdm gdm3 sddm xdm lxdm ly; do
+    sudo rc-update del "$DMX" default >/dev/null 2>&1 || true
+  done
+
+  # En OpenRC el servicio se llama agetty.tty1 (no agetty-tty1 como en Void).
+  sudo rc-update del agetty.tty1 default >/dev/null 2>&1 || true
+  if [ "${IN_SESSION:-0}" -eq 1 ]; then
+    warn "Sesion activa: greetd queda habilitado para el proximo arranque; no se detendra tu sesion actual."
+    DEFERRED=1
+  else
+    sudo rc-service agetty.tty1 stop >/dev/null 2>&1 || true
+  fi
+
+  if ! sudo rc-update add greetd default >/dev/null 2>&1; then
+    # rc-update puede devolver error si ya estaba en el runlevel: solo es un
+    # error real si despues sigue sin estar habilitado.
+    if ! sudo rc-update show default 2>/dev/null | grep -q 'greetd'; then
+      FINAL_ERROR=1
+      warn "No se pudo habilitar greetd en el runlevel default de OpenRC"
+    fi
+  fi
+
+  if [ "$DEFERRED" -eq 0 ]; then
+    if sudo rc-service greetd status >/dev/null 2>&1; then
+      sudo rc-service greetd restart >/dev/null 2>&1 || true
+    else
+      sudo rc-service greetd start >/dev/null 2>&1 || true
+    fi
+    sleep 2
+    echo
+    info "Estado del servicio OpenRC:"
+    sudo rc-service greetd status 2>/dev/null || true
+    if sudo rc-service greetd status >/dev/null 2>&1; then
+      ok "greetd esta activo (OpenRC)"
+    else
+      FINAL_ERROR=1
+      warn "greetd no esta activo. Revisa: sudo rc-status -a && sudo tail -n 30 /var/log/greetd.err.log"
+      [ -f /var/log/greetd.err.log ] && sudo tail -n 20 /var/log/greetd.err.log
+      [ -f /var/log/greetd.out.log ] && sudo tail -n 20 /var/log/greetd.out.log
+    fi
+  else
+    ok "greetd habilitado; arrancara con el proximo reinicio"
+  fi
+
 else
 
-  # --- 6b) systemd (Arch, Fedora y Debian) ---
+  # --- 6b) systemd (Arch, Fedora, Debian y Gentoo con systemd) ---
   sudo mkdir -p /etc/systemd/system/greetd.service.d
   sudo tee /etc/systemd/system/greetd.service.d/10-wait-ready.conf >/dev/null <<INI
 [Unit]
@@ -1585,7 +1895,9 @@ echo " Si NO aparece tuigreet tras el reboot:"
 echo "   Void:  sudo sv status greetd"
 echo "          sudo tail -n 30 /var/log/greetd/current"
 echo "          sudo /usr/local/sbin/dwl-enable-greetd"
-echo "   Arch, Fedora y Debian:  systemctl status greetd"
+echo "   Gentoo OpenRC:  sudo rc-service greetd status"
+echo "                   sudo tail -n 30 /var/log/greetd.err.log"
+echo "   Arch, Fedora, Debian y Gentoo (systemd):  systemctl status greetd"
 echo "          journalctl -u greetd -b"
 echo "   (recuerda: tty2..tty6 siguen con agetty, entra por ahi)"
 echo
