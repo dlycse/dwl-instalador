@@ -1598,11 +1598,83 @@ fi
 WLR_SRC_DIR=/tmp/dwl-wlroots-src
 # apt espera hasta 15 min si otro proceso (gestor de actualizaciones) tiene el candado de dpkg
 WLR_LOG=/tmp/dwl-wlroots-build.log
+
+# libinput 1.33 añade LIBINPUT_SWITCH_CAMERA_LENS_COVER. Las tags 0.20.2 y
+# 0.20.3 no lo gestionan y compilan con -Werror; este es el parche upstream
+# 34faf7a8f48513729856b505324b9dcefc5247c9, incluido aqui para no depender de
+# otra descarga. Con libinput anterior el case queda desactivado por Meson.
+wlroots_libinput133_fix(){
+  _wlp_src="$WLR_SRC_DIR/wlroots"
+  [ -f "$_wlp_src/backend/libinput/switch.c" ] || return 1
+  if grep -q 'HAVE_LIBINPUT_SWITCH_CAMERA_LENS_COVER' "$_wlp_src/backend/libinput/meson.build" 2>/dev/null \
+     && grep -q 'WLR_SWITCH_TYPE_CAMERA_LENS_COVER' "$_wlp_src/include/wlr/types/wlr_switch.h" 2>/dev/null; then
+    return 0
+  fi
+  # No hay que tocar el codigo cuando el sistema no expone el nuevo enum.
+  pkg-config --atleast-version=1.33.0 libinput 2>/dev/null || return 0
+  _wlp_patch="$WLR_SRC_DIR/libinput-1.33.patch"
+  {
+    printf '%s\n' \
+      'diff --git a/backend/libinput/meson.build b/backend/libinput/meson.build' \
+      'index 091b0e0eb..569ec4cce 100644' \
+      '--- a/backend/libinput/meson.build' \
+      '+++ b/backend/libinput/meson.build' \
+      '@@ -33,3 +33,7 @@ internal_config.set10('
+    printf ' \t%s\n' \
+      "'HAVE_LIBINPUT_SWITCH_KEYPAD_SLIDE'," \
+      "libinput.version().version_compare('>=1.30.901')"
+    printf ' %s\n' ')'
+    printf '%s\n' '+internal_config.set10('
+    printf '+\t%s\n' \
+      "'HAVE_LIBINPUT_SWITCH_CAMERA_LENS_COVER'," \
+      "libinput.version().version_compare('>=1.33.0')"
+    printf '%s\n' '+)' \
+      'diff --git a/backend/libinput/switch.c b/backend/libinput/switch.c' \
+      'index 2055d88f5..5b3747566 100644' \
+      '--- a/backend/libinput/switch.c' \
+      '+++ b/backend/libinput/switch.c' \
+      '@@ -37,6 +37,12 @@ static bool switch_type_from_libinput(enum libinput_switch type, enum wlr_switch'
+    printf ' \t\t%s\n' \
+      '*out = WLR_SWITCH_TYPE_KEYPAD_SLIDE;' \
+      'return true;'
+    printf ' %s\n' '#endif'
+    printf '%s\n' '+#if HAVE_LIBINPUT_SWITCH_CAMERA_LENS_COVER'
+    printf '+\t%s\n' 'case LIBINPUT_SWITCH_CAMERA_LENS_COVER:'
+    printf '+\t\t%s\n' \
+      '*out = WLR_SWITCH_TYPE_CAMERA_LENS_COVER;' \
+      'return true;'
+    printf '%s\n' '+#endif' '+'
+    printf ' \t%s\n' '}' 'return false;'
+    printf ' %s\n' '}'
+    printf '%s\n' \
+      'diff --git a/include/wlr/types/wlr_switch.h b/include/wlr/types/wlr_switch.h' \
+      'index 2b9e91266..0d4c54889 100644' \
+      '--- a/include/wlr/types/wlr_switch.h' \
+      '+++ b/include/wlr/types/wlr_switch.h' \
+      '@@ -37,6 +37,7 @@ enum wlr_switch_type {'
+    printf ' \t%s\n' \
+      'WLR_SWITCH_TYPE_LID,' \
+      'WLR_SWITCH_TYPE_TABLET_MODE,' \
+      'WLR_SWITCH_TYPE_KEYPAD_SLIDE,'
+    printf '+\t%s\n' 'WLR_SWITCH_TYPE_CAMERA_LENS_COVER,'
+    printf ' %s\n' '};' '' 'enum wlr_switch_state {'
+  } >"$_wlp_patch"
+  if ! git -C "$_wlp_src" apply --check "$_wlp_patch" >>"$WLR_LOG" 2>&1; then
+    warn "No se pudo aplicar el parche de libinput 1.33 a wlroots (mira $WLR_LOG)"
+    return 1
+  fi
+  git -C "$_wlp_src" apply "$_wlp_patch" >>"$WLR_LOG" 2>&1 || return 1
+  ok "wlroots: compatibilidad con libinput 1.33 aplicada"
+}
+
 build_meson(){
   _n="$1"; _u="$2"; _t="$3"; shift 3
   info "Compilando $_n $_t..."
   rm -rf "${WLR_SRC_DIR:?}/$_n"
   git clone -q --depth 1 --branch "$_t" "$_u" "$WLR_SRC_DIR/$_n" >>"$WLR_LOG" 2>&1 || return 1
+  if [ "$_n" = "wlroots" ]; then
+    wlroots_libinput133_fix || return 1
+  fi
   meson setup "$WLR_SRC_DIR/$_n/build" "$WLR_SRC_DIR/$_n" --prefix=/usr/local --buildtype=release "$@" >>"$WLR_LOG" 2>&1 || return 1
   ninja -C "$WLR_SRC_DIR/$_n/build" >>"$WLR_LOG" 2>&1 || return 1
   # El registro lo escribe el usuario; sudo solo ejecuta la instalacion
