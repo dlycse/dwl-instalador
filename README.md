@@ -1,9 +1,9 @@
 # dwl-instalador
 
 > ### VERSIÓN 1.0.44
-> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd) y **Devuan** (APT/dpkg + sysvinit, OpenRC o runit).
-> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo sigue pendiente de validación funcional en una VM limpia con OpenRC y systemd**; las pruebas con mocks no sustituyen esa validación.
-> - **Funtoo no está soportado:** el proyecto está archivado y no se da por compatible con la rama de Gentoo.
+> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd) y **Devuan** (APT/dpkg + sysvinit, OpenRC o runit). También detecta derivadas comunes de esas familias (ver **Derivadas**).
+> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo sigue pendiente de validación funcional en una VM limpia con OpenRC y systemd**; las pruebas con mocks no sustituyen esa validación. La detección de derivadas no equivale a validación funcional en cada distribución.
+> - **Artix y Funtoo no están soportados:** Artix usa OpenRC/runit y Funtoo no se da por compatible con la rama de Gentoo, cuyo proyecto está archivado.
 > - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`; en Devuan también se compila desde fuente porque el paquete `libwlroots-0.20-dev` requiere `libsystemd-dev`, que no se instala. Con **libinput 1.33 o posterior**, la compilación aplica el parche upstream `34faf7a8` para compatibilizar `LIBINPUT_SWITCH_CAMERA_LENS_COVER` sin desactivar `-Werror`.
 > - **Sesión:** si ya tienes un gestor de sesión (SDDM, GDM, LightDM…), el instalador te pregunta si lo cambia por greetd + tuigreet o si lo conserva. En el segundo caso, elige **dwl** en el menú de sesiones.
 > - Se recomiendan **20 GB libres** para evitar errores de almacenamiento.
@@ -88,6 +88,18 @@ Además deja listo:
 ### Artix y otras distros sin systemd
 
 Artix (OpenRC o runit) **no está soportado**. El instalador se detiene con un error claro al empezar, en vez de fallar a mitad de la instalación. La excepción es **Gentoo con OpenRC**, compatible desde la 1.0.43.
+
+### Derivadas
+
+El instalador lee `ID` e `ID_LIKE` de `/etc/os-release` y reconoce estas derivadas comunes:
+
+- **Arch:** Manjaro, EndeavourOS, Garuda, Archcraft, CachyOS, ArcoLinux y Parabola.
+- **Fedora:** Nobara.
+- **Debian/Ubuntu:** Linux Mint, Pop!_OS, Zorin OS, elementary OS, Kali, Raspbian, KDE neon, MX Linux, Deepin, Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Ubuntu Budgie y Ubuntu Studio.
+
+Las derivadas reconocidas usan el gestor de paquetes y el camino de init de su familia. **No es una garantía de compatibilidad universal:** los nombres de paquetes, repositorios, keywords y servicios pueden variar. Antes de pedir `sudo` o actualizar índices se comprueban los requisitos de la familia, incluido **systemd** para Arch, Fedora y Debian/Ubuntu.
+
+Si otra distribución tiene `ID_LIKE` de una familia ya reconocida, el instalador la identifica y explica la limitación; no hace una instalación *best-effort* ni instala paquetes cuando no está entre las derivadas admitidas. **Artix** y **Funtoo** se rechazan explícitamente con su motivo. Así, una derivada incompatible se detiene antes de `sudo`, de las actualizaciones de APT/Portage o de cualquier otra operación de instalación.
 
 ---
 
@@ -439,11 +451,12 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 ```bash
 sh tests/devuan-tests.sh
 sh tests/gentoo-tests.sh
+sh tests/distro-tests.sh
 ```
 
-Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. CI ejecuta ambas suites con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
+Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. La suite de distribuciones comprueba las familias y derivadas comunes, los requisitos de systemd/gestores y que Artix o una derivada desconocida se rechazan antes de llamar a `sudo`, a un gestor de paquetes o a comandos de red. CI ejecuta las tres suites con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
 
-**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo:** las pruebas con mocks no sustituyen una VM limpia con OpenRC y otra con systemd; esa validación sigue pendiente. Funtoo no está soportado.
+**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo:** las pruebas con mocks no sustituyen una VM limpia con OpenRC y otra con systemd; esa validación sigue pendiente. La compatibilidad de derivadas sigue sujeta a esa validación en cada sistema. Artix y Funtoo no están soportados.
 
 ---
 
@@ -466,4 +479,4 @@ Este instalador no reinventa nada: une y configura proyectos existentes.
 
 ---
 
-*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Devuan y Gentoo. Funtoo no está soportado. Si encuentras un error, abre un issue en el repositorio.*
+*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Devuan, Gentoo y sus derivadas comunes reconocidas. Artix y Funtoo no están soportados. Si encuentras un error, abre un issue en el repositorio.*

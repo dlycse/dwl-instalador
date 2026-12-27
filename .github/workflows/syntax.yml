@@ -39,3 +39,8 @@ jobs:
         run: |
           dash tests/gentoo-tests.sh
           bash tests/gentoo-tests.sh
+
+      - name: Distro and derivative tests (no root)
+        run: |
+          dash tests/distro-tests.sh
+          bash tests/distro-tests.sh
