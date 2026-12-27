@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.44 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo/Funtoo + Devuan)
+# install-dwl v1.0.44 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo + Devuan)
 # ============================================================
 set +e
 
@@ -23,8 +23,9 @@ case "${1:-}" in
     cat <<'USO'
 Uso: ./install-dwl.sh [--help]
 
-Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo/Funtoo y Devuan.
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
 Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
+Funtoo no esta soportado: el proyecto esta archivado.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void) y gestor de sesion.
 Requiere sudo y conexion a internet. Al terminar pide reiniciar.
 
@@ -120,12 +121,14 @@ case "${ID:-unknown}" in
   void) FAMILIA="void" ;;
   arch|manjaro|endeavouros|garuda|artix|archcraft|cachyos|arcolinux|parabola) FAMILIA="arch" ;;
   fedora|nobara) FAMILIA="fedora" ;;
-  gentoo|funtoo) FAMILIA="gentoo" ;;
+  gentoo) FAMILIA="gentoo" ;;
+  funtoo) FAMILIA="funtoo" ;;
   devuan) FAMILIA="devuan" ;;
   debian|ubuntu|linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx) FAMILIA="debian" ;;
-  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *gentoo*|*funtoo*) FAMILIA="gentoo" ;; *devuan*) FAMILIA="devuan" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
+  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *funtoo*) FAMILIA="funtoo" ;; *gentoo*) FAMILIA="gentoo" ;; *devuan*) FAMILIA="devuan" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
 esac
-[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu, Gentoo/Funtoo y Devuan (y derivadas)."
+[ "$FAMILIA" = "funtoo" ] && err "Funtoo no esta soportado: el proyecto esta archivado. Usa Gentoo Linux."
+[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu, Gentoo y Devuan (y derivadas). Funtoo no esta soportado."
 info "Distro detectada: ${ID:-unknown} (familia: $FAMILIA)"
 # systemd es obligatorio salvo Void, Gentoo y Devuan. Devuan no se instala
 # ni se cambia a systemd: se selecciona el init que ya esta ejecutando como PID 1.
@@ -1774,6 +1777,93 @@ nerd_font_github(){
   rm -f /tmp/JetBrainsMono-nf.zip
 }
 
+# ---------- Helpers Gentoo: USE flags y transacciones seguras ----------
+gentoo_use_atom_lines(){
+  for _gu_atom in "$@"; do
+    case "$_gu_atom" in
+      *\[*)
+        _gu_pkg=${_gu_atom%%\[*}
+        _gu_flags=${_gu_atom#*\[}
+        _gu_flags=${_gu_flags%\]}
+        printf '%s %s\n' "$_gu_pkg" "$(printf '%s' "$_gu_flags" | tr ',' ' ')"
+        ;;
+    esac
+  done
+}
+
+gentoo_write_use_flags(){
+  _gu_tmp=$(mktemp "${TMPDIR:-/tmp}/dwl-gentoo-use.XXXXXX") || return 1
+  _gu_missing="$_gu_tmp.missing"
+  if ! gentoo_use_atom_lines "$GENTOO_SEATD" "$GENTOO_DBUS" "$GENTOO_PIPEWIRE" "$GENTOO_WIREPLUMBER" >"$_gu_tmp"; then
+    rm -f "$_gu_tmp"
+    return 1
+  fi
+  if [ ! -s "$_gu_tmp" ]; then
+    rm -f "$_gu_tmp"
+    return 0
+  fi
+
+  # package.use puede ser un archivo o un directorio. En un directorio se usa
+  # un archivo propio, lexicograficamente tardio, sin sobrescribir los demas.
+  _gu_dest=${DWL_GENTOO_USE_DEST:-/etc/portage/package.use}
+  if [ -d "$_gu_dest" ]; then
+    _gu_file="$_gu_dest/zz-dwl"
+  elif [ -e "$_gu_dest" ]; then
+    _gu_file="$_gu_dest"
+  else
+    sudo mkdir -p "$_gu_dest" >/dev/null 2>&1 || { rm -f "$_gu_tmp"; return 1; }
+    _gu_file="$_gu_dest/zz-dwl"
+  fi
+
+  # Anade solo lineas ausentes: repetir el instalador no duplica configuracion.
+  : >"$_gu_missing" || { rm -f "$_gu_tmp"; return 1; }
+  while IFS= read -r _gu_line; do
+    [ -n "$_gu_line" ] || continue
+    if ! sudo grep -Fqx "$_gu_line" "$_gu_file" >/dev/null 2>&1; then
+      printf '%s\n' "$_gu_line" >>"$_gu_missing" || {
+        rm -f "$_gu_tmp" "$_gu_missing"
+        return 1
+      }
+    fi
+  done <"$_gu_tmp"
+  if [ -s "$_gu_missing" ]; then
+    if ! sudo tee -a "$_gu_file" <"$_gu_missing" >/dev/null 2>&1; then
+      rm -f "$_gu_tmp" "$_gu_missing"
+      return 1
+    fi
+  fi
+  rm -f "$_gu_tmp" "$_gu_missing"
+  ok "USE flags de Gentoo configurados en $_gu_file"
+}
+
+gentoo_greetd_vt(){
+  if [ "${FAMILIA:-}" = "gentoo" ] && [ "${INIT_SYS:-}" = "openrc" ]; then
+    printf '7\n'
+  else
+    printf '1\n'
+  fi
+}
+
+gentoo_firefox_package(){
+  if gentoo_visible www-client/firefox-bin; then
+    printf '%s\n' www-client/firefox-bin
+  else
+    printf '%s\n' www-client/firefox
+  fi
+}
+
+gentoo_emerge(){
+  if [ "${DWL_NONINTERACTIVE:-0}" = "1" ]; then
+    _ge_ask=--ask=n
+  else
+    _ge_ask=--ask
+  fi
+  # No se ejecuta la transaccion real si la simulacion falla. En modo
+  # interactivo emerge pide confirmacion antes de aplicar los cambios.
+  sudo emerge "$_ge_ask" --verbose --update --deep --newuse --pretend "$@" >>"${WLR_LOG:-/tmp/dwl-gentoo-emerge.log}" 2>&1 || return 1
+  sudo emerge "$_ge_ask" --verbose --update --deep --newuse "$@"
+}
+
 if [ "$FAMILIA" = "void" ]; then
   hdr "PAQUETES - VOID LINUX"
   # ==================== VOID LINUX ====================
@@ -2062,6 +2152,9 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     portageq has_version / "$1" >/dev/null 2>&1
   }
 
+  GENTOO_FIREFOX=$(gentoo_firefox_package)
+  info "Navegador Gentoo: $GENTOO_FIREFOX"
+
   # Nombres comprobados contra el arbol oficial de Gentoo. Los paquetes
   # opcionales de GURU (lf y brightnessctl) se filtran igual que el resto.
   GENTOO_PKGS="dev-build/make sys-devel/gcc dev-util/pkgconf dev-build/meson dev-build/ninja
@@ -2073,7 +2166,7 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     gui-terms/foot gui-apps/wmenu app-misc/fastfetch
     gui-apps/swaybg gui-apps/swaylock gui-apps/grim gui-apps/slurp gui-apps/wl-clipboard
     media-video/mpv app-text/zathura app-text/zathura-pdf-poppler media-gfx/imv
-    net-misc/chrony www-client/firefox sys-process/btop games-misc/cowsay
+    net-misc/chrony $GENTOO_FIREFOX sys-process/btop games-misc/cowsay
     app-misc/lf app-misc/brightnessctl"
 
   # Dependencias adicionales para compilar wlroots si el slot 0.20 no esta
@@ -2129,19 +2222,16 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     GENTOO_SEATD="sys-auth/seatd[server,systemd]"
     GENTOO_DBUS="sys-apps/dbus[systemd]"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,systemd]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa,systemd]"
     GENTOO_WIREPLUMBER="media-video/wireplumber[systemd]"
   elif portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
     GENTOO_SEATD="sys-auth/seatd[server,elogind]"
     GENTOO_DBUS="sys-apps/dbus[elogind]"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,elogind]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa,elogind]"
     GENTOO_WIREPLUMBER="media-video/wireplumber[elogind]"
   else
     GENTOO_SEATD="sys-auth/seatd[server]"
     GENTOO_DBUS="sys-apps/dbus"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa]"
     GENTOO_WIREPLUMBER="media-video/wireplumber"
     warn "No hay elogind instalado: seatd se instalara sin logind y tuigreet ira sin botones de power."
   fi
@@ -2151,29 +2241,25 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     GENTOO_INSTALL="$GENTOO_INSTALL gui-libs/greetd gui-apps/tuigreet"
   fi
 
+  gentoo_write_use_flags || err "No se pudo configurar los USE flags de Gentoo en package.use"
   info "Instalando paquetes para Gentoo con Portage..."
-  # --newuse es necesario para activar server/elogind/systemd en paquetes ya
-  # instalados. Si una atom falla, se reintenta uno por uno como en las demás
-  # familias para que un paquete opcional no tumbe toda la instalacion.
+  # gentoo_emerge hace primero --pretend y solo despues aplica la transaccion.
+  # En modo interactivo --ask permite revisar los cambios antes de confirmar.
   # Noglob evita que los corchetes de los atoms con USE flags se expandan.
   set -f
-  # shellcheck disable=SC2086
-  if ! sudo emerge --ask=n --verbose --update --deep --newuse $GENTOO_INSTALL; then
-    warn "emerge no pudo instalar todo junto; reintentando paquete por paquete"
+  if ! gentoo_emerge $GENTOO_INSTALL; then
+    warn "emerge no pudo instalar todo junto; se comprueba paquete por paquete"
     for p in $GENTOO_INSTALL; do
-      sudo emerge --ask=n --verbose --update --deep --newuse "$p" >/dev/null 2>&1 \
+      gentoo_emerge "$p" >/dev/null 2>&1 \
         || warn "No se pudo instalar: $p"
     done
   fi
   set +f
 
-  # Si PulseAudio u otra configuracion local impide sound-server, se reintenta
-  # desactivando tambien pipewire-alsa: el ebuild exige sound-server para ese
-  # flag. No se obliga a desinstalar PulseAudio automaticamente.
+  # No se desactivan flags automaticamente para sortear un conflicto local:
+  # hacerlo podria dejar PipeWire sin audio y configuracion contradictoria.
   if ! portageq has_version / 'media-video/pipewire[sound-server,pipewire-alsa]' >/dev/null 2>&1; then
-    warn "No se pudo activar sound-server; se reintentara PipeWire sin ese flag"
-    sudo emerge --ask=n --verbose --update --deep --newuse "$GENTOO_PIPEWIRE_FALLBACK" >/dev/null 2>&1 \
-      || warn "No se pudo instalar PipeWire con la configuracion alternativa"
+    warn "No se pudo activar sound-server; revisa package.use y emerge --pretend media-video/pipewire"
   fi
   for c in pipewire wireplumber wpctl; do
     command -v "$c" >/dev/null 2>&1 || warn "Audio: falta '$c' despues de emerge"
@@ -3068,9 +3154,11 @@ else
 fi
 
 # --- 4) /etc/greetd/config.toml ---
+# Gentoo OpenRC suele tener agetty en /etc/inittab: tty7 evita el choque.
+GREETD_VT=$(gentoo_greetd_vt)
 sudo tee /etc/greetd/config.toml >/dev/null <<TOML
 [terminal]
-vt = 1
+vt = $GREETD_VT
 
 [default_session]
 command = "$GREETER_COMMAND"
@@ -3231,7 +3319,7 @@ elif [ "$FAMILIA" = "devuan" ]; then
 
 elif [ "$FAMILIA" = "gentoo" ] && [ "$INIT_SYS" = "openrc" ]; then
 
-  # --- 6c) OpenRC (Gentoo/Funtoo) ---
+  # --- 6c) OpenRC (Gentoo) ---
   # El ebuild oficial de greetd instala la unidad de systemd, pero no un
   # script de OpenRC. Creamos uno propio con ruta absoluta y registro en /var/log.
   sudo tee /etc/init.d/greetd >/dev/null <<EOF
@@ -3258,11 +3346,16 @@ EOF
   done
 
   # En OpenRC el servicio se llama agetty.tty1 (no agetty-tty1 como en Void).
-  sudo rc-update del agetty.tty1 default >/dev/null 2>&1 || true
+  # Gentoo OpenRC usa tty7: conservar agetty.tty1 evita el choque con inittab.
+  if [ "$GREETD_VT" = "1" ]; then
+    sudo rc-update del agetty.tty1 default >/dev/null 2>&1 || true
+  else
+    info "greetd usara tty$GREETD_VT; se conserva agetty.tty1"
+  fi
   if [ "${IN_SESSION:-0}" -eq 1 ]; then
     warn "Sesion activa: greetd queda habilitado para el proximo arranque; no se detendra tu sesion actual."
     DEFERRED=1
-  else
+  elif [ "$GREETD_VT" = "1" ]; then
     sudo rc-service agetty.tty1 stop >/dev/null 2>&1 || true
   fi
 
@@ -3374,7 +3467,7 @@ elif [ "${DEFERRED:-0}" -eq 1 ]; then
   echo
 else
   echo " greetd ya esta habilitado y verificado."
-  echo " Tras reiniciar veras tuigreet directamente en tty1."
+  echo " Tras reiniciar veras tuigreet directamente en tty$GREETD_VT."
 fi
 if [ "$USE_GREETD" = 1 ]; then
 echo " Inicia sesion con tu usuario y entras a dwl."
@@ -3390,7 +3483,11 @@ echo "   Gentoo OpenRC:  sudo rc-service greetd status"
 echo "                   sudo tail -n 30 /var/log/greetd.err.log"
 echo "   Arch, Fedora, Debian y Gentoo (systemd):  systemctl status greetd"
 echo "          journalctl -u greetd -b"
-echo "   (recuerda: tty2..tty6 siguen con agetty, entra por ahi)"
+if [ "$GREETD_VT" = "1" ]; then
+  echo "   (recuerda: tty2..tty6 siguen con agetty, entra por ahi)"
+else
+  echo "   (greetd esta en tty$GREETD_VT; agetty.tty1 se conserva en Gentoo OpenRC)"
+fi
 echo
 fi
 echo " Atajos:  Super+Enter terminal    Super+d menu"
@@ -3399,8 +3496,5 @@ echo "          Super+Shift+e salir de sesion"
 line
 [ "${FINAL_ERROR:-0}" -eq 1 ] && err "Revisa los errores de arriba antes de reiniciar."
 ok "Instalacion v$VERSION completada. Realiza ${B}sudo reboot${R} para cargar todo sin problema."
-# Autoborrado del propio instalador (solo si existe y es el directorio del repo)
-if [ -d "${REAL_HOME:?}/dwl-instalador" ]; then
-  rm -rf "${REAL_HOME:?}/dwl-instalador"
-fi
+# No se borra el directorio del instalador: puede contener cambios del usuario.
 exit 0

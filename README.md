@@ -1,8 +1,9 @@
 # dwl-instalador
 
 > ### VERSIÓN 1.0.44
-> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo/Funtoo** (Portage + OpenRC o systemd) y **Devuan** (APT/dpkg + sysvinit, OpenRC o runit).
-> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo/Funtoo sigue pendiente de validación funcional en un equipo real**; las pruebas con mocks no sustituyen esa validación.
+> - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd) y **Devuan** (APT/dpkg + sysvinit, OpenRC o runit).
+> - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo sigue pendiente de validación funcional en una VM limpia con OpenRC y systemd**; las pruebas con mocks no sustituyen esa validación.
+> - **Funtoo no está soportado:** el proyecto está archivado y no se da por compatible con la rama de Gentoo.
 > - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`; en Devuan también se compila desde fuente porque el paquete `libwlroots-0.20-dev` requiere `libsystemd-dev`, que no se instala. Con **libinput 1.33 o posterior**, la compilación aplica el parche upstream `34faf7a8` para compatibilizar `LIBINPUT_SWITCH_CAMERA_LENS_COVER` sin desactivar `-Werror`.
 > - **Sesión:** si ya tienes un gestor de sesión (SDDM, GDM, LightDM…), el instalador te pregunta si lo cambia por greetd + tuigreet o si lo conserva. En el segundo caso, elige **dwl** en el menú de sesiones.
 > - Se recomiendan **20 GB libres** para evitar errores de almacenamiento.
@@ -24,7 +25,7 @@
 | **lf** | Gestor de archivos en la terminal |
 | **swaybg** | Fondo de pantalla |
 | **grim** | Capturas de pantalla |
-| **greetd + tuigreet** | Pantalla de inicio de sesión (en **tty1**), si no conservas tu gestor actual |
+| **greetd + tuigreet** | Pantalla de inicio de sesión (en **tty1**, o **tty7** en Gentoo OpenRC), si no conservas tu gestor actual |
 | **pipewire + wireplumber** | Audio |
 | **JetBrainsMono Nerd Font** | Fuente de la barra y la terminal |
 | Firefox, mpv, zathura, imv, btop | Navegador, video, PDF, imágenes, monitor |
@@ -72,19 +73,21 @@ Además deja listo:
 - La zona horaria se guarda en `/etc/localtime` y `/etc/timezone`. Si eliges conservar tu gestor, **greetd no se configura** y tu gestor actual se mantiene como fallback. En Devuan, si `tuigreet` no tiene candidato pero `greetd` sí está disponible, se puede usar el **`agreety` incluido en greetd**, únicamente con `--cmd`; si faltan `greetd` y ambos greeters y hay otro gestor, se conserva ese gestor en lugar de desactivarlo.
 - **Validación funcional:** confirmada en un equipo Devuan real, incluida la instalación y el reinicio. Las pruebas automatizadas comprueban detección, plantillas, enlaces y modo diferido con mocks y complementan esa validación.
 
-### Gentoo y Funtoo
+### Gentoo
 
 - Usa **Portage** (`emerge` y `portageq`) y sincroniza los repositorios que ya tienes configurados. No añade overlays ni cambia `ACCEPT_KEYWORDS` automáticamente.
 - Busca **wlroots 0.20 por slot** (`gui-libs/wlroots:0.20`). Si no está visible, compila wlroots desde fuente con las dependencias de Portage.
-- **OpenRC:** crea `/etc/init.d/greetd`, habilita los servicios con `rc-update` y los administra con `rc-service`. También configura `dbus`, `seatd`, `chronyd` y el keymap en `/etc/conf.d/keymaps` (`keymap=...`). El servicio de `agetty` se llama `agetty.tty1`.
-- **systemd:** reutiliza las unidades de `greetd`, `seatd` y `dbus`, y guarda el keymap en `/etc/vconsole.conf`.
+- **OpenRC:** crea `/etc/init.d/greetd`, habilita los servicios con `rc-update` y los administra con `rc-service`. También configura `dbus`, `seatd`, `chronyd` y el keymap en `/etc/conf.d/keymaps` (`keymap=...`). **greetd usa tty7** para no chocar con el agetty de tty1 que puede estar en `/etc/inittab`; se conserva `agetty.tty1`.
+- **systemd:** reutiliza las unidades de `greetd`, `seatd` y `dbus`, y guarda el keymap en `/etc/vconsole.conf`. greetd usa tty1.
 - `seatd` se instala con el USE flag **`server`** y usa el grupo **`seat`**. Si `elogind` ya está instalado se utiliza para `loginctl`; si no, no se instala testing automáticamente y tuigreet queda sin botones de apagado/reinicio.
-- PipeWire intenta configurarse con **`sound-server`** y `pipewire-alsa`; si PulseAudio u otra configuración local lo impide, reintenta desactivando ambos flags (Portage no permite `pipewire-alsa` sin `sound-server`) y conserva el servidor de audio existente. WirePlumber se adapta a `elogind` o `systemd` según el init.
+- Los flags necesarios de `seatd`, `dbus`, PipeWire y WirePlumber se añaden de forma idempotente a `/etc/portage/package.use` (o a `zz-dwl` si es un directorio), sin sobrescribir la configuración existente. PipeWire usa **`sound-server`** y **`pipewire-alsa`**; si no se pueden activar, se avisa y no se desactivan automáticamente. WirePlumber se adapta a `elogind` o `systemd` según el init.
+- Antes de cada transacción de `emerge` se ejecuta **`--pretend`**. En modo interactivo se usa `--ask` para revisar los cambios; con `DWL_NONINTERACTIVE=1` se usa `--ask=n` y la simulación queda en el log. Se prefiere **`www-client/firefox-bin`** si Portage lo muestra visible y, si no, se usa `www-client/firefox`.
 - **GURU es opcional:** si ya está habilitado, se sincroniza. `lf` y `brightnessctl` solo se instalan cuando Portage los muestra visibles; suelen requerir keywords de testing. Si no lo están, se omiten con un aviso y `lf` tendrás que instalarlo aparte para `Super+R`.
+- **Funtoo no está soportado:** comparte herramientas con Gentoo, pero sus repositorios y paquetes no se consideran equivalentes y el proyecto está archivado.
 
 ### Artix y otras distros sin systemd
 
-Artix (OpenRC o runit) **no está soportado**. El instalador se detiene con un error claro al empezar, en vez de fallar a mitad de la instalación. La excepción es **Gentoo/Funtoo con OpenRC**, compatible desde la 1.0.43.
+Artix (OpenRC o runit) **no está soportado**. El instalador se detiene con un error claro al empezar, en vez de fallar a mitad de la instalación. La excepción es **Gentoo con OpenRC**, compatible desde la 1.0.43.
 
 ---
 
@@ -122,7 +125,7 @@ sudo pacman -S git nano # (habilita multilib con sudo nano /etc/pacman.conf)
 sudo dnf install -y git
 # Debian y Devuan
 sudo apt install -y git
-# Gentoo y Funtoo
+# Gentoo
 sudo emerge --sync
 sudo emerge --ask dev-vcs/git
 ```
@@ -147,7 +150,7 @@ chmod +x install-dwl.sh
 
 ### 4. Ejecutar el instalador
 
-**Desde una consola que no sea tty1** (por ejemplo `Ctrl` + `Alt` + `F2`, o una terminal dentro de tu escritorio actual). Si lo lanzas desde tty1, el script no toca esa consola en caliente y programa el cambio para el reinicio.
+**Desde una consola que no sea la VT de greetd** (tty1, o tty7 en Gentoo OpenRC; por ejemplo `Ctrl` + `Alt` + `F2`, o una terminal dentro de tu escritorio actual). Si lo lanzas desde esa VT, el script no toca esa consola en caliente y programa el cambio para el reinicio.
 
 ```bash
 ./install-dwl.sh
@@ -194,7 +197,7 @@ El reinicio **no es opcional**: los grupos nuevos (`_seatd` o `seat` y `video`) 
 
 ### Cuando vuelvas a arrancar
 
-- **Con greetd + tuigreet:** verás **tuigreet** (una pantalla de login en texto, en la **tty 1**). Escribe tu usuario y contraseña.
+- **Con greetd + tuigreet:** verás **tuigreet** (una pantalla de login en texto, en la **tty 1**, o en la **tty 7** si usas Gentoo OpenRC). Escribe tu usuario y contraseña.
 - **Si conservaste tu gestor de sesión:** entra con él y elige **dwl** en el menú de sesiones.
 
 | Tecla (tuigreet) | Acción |
@@ -203,7 +206,7 @@ El reinicio **no es opcional**: los grupos nuevos (`_seatd` o `seat` y `video`) 
 | `F3` | Elegir otra sesión |
 | `F12` | Menú de apagar / reiniciar — **solo si hay `loginctl` usable** (en Void o Gentoo OpenRC sin elogind no aparece) |
 
-> ℹ️ Con greetd, las consolas `tty2`…`tty6` siguen con `agetty` normal, por si necesitas entrar a una consola.
+> ℹ️ Con greetd, las consolas `tty2`…`tty6` siguen con `agetty` normal. En Gentoo OpenRC, greetd usa `tty7` y se conserva `agetty.tty1`.
 
 ---
 
@@ -382,7 +385,7 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 |---|---|
 | dwl no arranca / pantalla en negro | Reinicia de verdad: `sudo reboot`. Casi siempre son los grupos `_seatd`/`seat`/`video` sin aplicar |
 | No puedes moverte / se colgó | `Ctrl` + `Alt` + `F2` para ir a una consola y ahí `sudo reboot` |
-| `tuigreet` no aparece | Está en la **tty 1**. Mira el estado: Void/Devuan runit `sudo sv status greetd` · OpenRC `sudo rc-service greetd status` · Devuan sysvinit `sudo service greetd status` · Arch, Fedora, Debian y Gentoo systemd `systemctl status greetd` |
+| `tuigreet` no aparece | Está en la **tty 1** (o **tty 7** en Gentoo OpenRC). Mira el estado: Void/Devuan runit `sudo sv status greetd` · OpenRC `sudo rc-service greetd status` · Devuan sysvinit `sudo service greetd status` · Arch, Fedora, Debian y Gentoo systemd `systemctl status greetd` |
 | Vuelve el gestor de sesión viejo tras reiniciar (lightdm, gdm, sddm) | Desactívalo: `systemctl disable <gestor>` (Arch, Fedora, Debian y Gentoo systemd), `sudo rc-update del <gestor> default` (Gentoo OpenRC) o `sudo rm /var/service/<gestor>` (Void), y luego `sudo reboot` |
 | El instalador termina con `greetd NO arranco` | Revisa el log: Void `sudo tail -n 30 /var/log/greetd/current` · Gentoo OpenRC `sudo tail -n 30 /var/log/greetd.err.log` · Arch, Fedora, Debian y Gentoo systemd `journalctl -u greetd -b` |
 | El instalador se detiene con `Este instalador necesita systemd` | En Devuan se detecta y usa el init activo (sysvinit, OpenRC o runit), sin instalar systemd. Artix no está soportada; Gentoo OpenRC sí lo es desde la 1.0.43 |
@@ -410,11 +413,12 @@ pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
 
 ```bash
 sh tests/devuan-tests.sh
+sh tests/gentoo-tests.sh
 ```
 
-Las pruebas no necesitan root ni instalan paquetes. Cubren la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. CI ejecuta las mismas pruebas con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
+Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección de Firefox y el VT. CI ejecuta ambas suites con `dash` y `bash`, además de las comprobaciones de sintaxis y ShellCheck.
 
-**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init.
+**Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo:** las pruebas con mocks no sustituyen una VM limpia con OpenRC y otra con systemd; esa validación sigue pendiente. Funtoo no está soportado.
 
 ---
 
@@ -437,4 +441,4 @@ Este instalador no reinventa nada: une y configura proyectos existentes.
 
 ---
 
-*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Devuan, Gentoo y Funtoo. Si encuentras un error, abre un issue en el repositorio.*
+*Hecho para Void Linux, Arch Linux, Fedora, Nobara, Debian, Devuan y Gentoo. Funtoo no está soportado. Si encuentras un error, abre un issue en el repositorio.*
