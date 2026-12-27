@@ -1749,9 +1749,9 @@ elif [ "$FAMILIA" = "gentoo" ] && [ "$INIT_SYS" = "openrc" ]; then
   sudo tee /etc/init.d/greetd >/dev/null <<EOF
 #!/sbin/openrc-run
 description="greetd login manager"
+supervisor=supervise-daemon
 command="$GREETD_BIN"
-command_args="-c /etc/greetd/config.toml"
-command_background=true
+command_args_foreground="-c /etc/greetd/config.toml"
 pidfile="/run/greetd.pid"
 output_log="/var/log/greetd.out.log"
 error_log="/var/log/greetd.err.log"
