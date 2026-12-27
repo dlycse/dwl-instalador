@@ -1,11 +1,67 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.44 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo/Funtoo + Devuan)
+# install-dwl v1.0.44 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo + Devuan)
 # ============================================================
 set +e
 
 VERSION="1.0.44"
 BUILD="revision: soporte Devuan (sysvinit, OpenRC y runit)"
+
+DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
+DWL_SKIP_NERD_FONTS=${DWL_SKIP_NERD_FONTS:-0}
+
+usage(){
+  cat <<'USO'
+Uso: ./install-dwl.sh [--without-firefox] [--without-nerd-fonts] [--help]
+
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
+Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
+Funtoo no esta soportado: el proyecto esta archivado.
+Es interactivo: pregunta teclado, zona horaria, kernel (Void), si instalar
+Firefox y Nerd Fonts, y gestor de sesion. Sin Nerd Fonts, la barra y la
+terminal se veran peor esteticamente.
+Requiere sudo y conexion a internet. Al terminar pide reiniciar.
+
+Opciones:
+  --without-firefox       No instala Firefox; Super+B usara otro navegador
+                          existente o wmenu si no hay ninguno.
+                          No desinstala un Firefox que ya exista.
+  --without-nerd-fonts    No instala ni descarga Nerd Fonts. Sin sus iconos,
+                          la barra y la terminal se veran peor esteticamente;
+                          si no hay otra fuente, dwlb y foot usan monospace.
+  --help, -h              Muestra este texto y sale sin tocar el sistema.
+
+Variables útiles (opcionales):
+  DWL_SKIP_FIREFOX=1      Equivale a --without-firefox.
+  DWL_SKIP_NERD_FONTS=1   Equivale a --without-nerd-fonts.
+  DWL_NONINTERACTIVE=1    Responde con los valores por defecto (teclado latam,
+                          America/Bogota, sin kernel nuevo y conservar el gestor
+                          de sesión actual); no omite los componentes opcionales
+                          salvo que uses las opciones o variables anteriores.
+USO
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --without-firefox|--skip-firefox)
+      DWL_SKIP_FIREFOX=1
+      shift
+      ;;
+    --without-nerd-fonts|--without-nerd-font|--skip-nerd-fonts)
+      DWL_SKIP_NERD_FONTS=1
+      shift
+      ;;
+    *)
+      printf 'Opcion no reconocida: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
 
 # Rutas reales por defecto. Los prefijos permiten probar las funciones Devuan
 # contra un root temporal, sin instalar paquetes ni tocar el sistema.
@@ -16,26 +72,6 @@ DWL_DEVUAN_LOCAL=${DWL_DEVUAN_LOCAL:-/usr/local}
 DWL_DEVUAN_RUN=${DWL_DEVUAN_RUN:-/run}
 DWL_DEVUAN_PROC=${DWL_DEVUAN_PROC:-/proc}
 DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
-
-# --help: muestra uso y sale (sin tocar el sistema)
-case "${1:-}" in
-  --help|-h)
-    cat <<'USO'
-Uso: ./install-dwl.sh [--help]
-
-Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo/Funtoo y Devuan.
-Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
-Es interactivo: pregunta teclado, zona horaria, kernel (Void) y gestor de sesion.
-Requiere sudo y conexion a internet. Al terminar pide reiniciar.
-
-Variables utiles (opcionales):
-  DWL_NONINTERACTIVE=1  responde con los valores por defecto
-                        (teclado latam, America/Bogota, sin kernel nuevo,
-                         conservar gestor de sesion actual)
-USO
-    exit 0
-    ;;
-esac
 
 APT_LOCK="-o DPkg::Lock::Timeout=900"
 TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
@@ -89,6 +125,25 @@ confirm(){
   case "$ANS" in s|S|y|Y|si|SI|yes|YES) return 0;; *) return 1;; esac
 }
 
+confirm_install(){
+  # Pregunta de instalacion: Enter/s instala; n omite. En modo no interactivo
+  # se instala por defecto, salvo que quien lo invoca ya pidio la omision.
+  if [ "${DWL_NONINTERACTIVE:-0}" = "1" ]; then
+    printf "  %s[?]%s %s [S/n]: (no interactivo -> SI)\n" "$CYAN" "$R" "$1"
+    return 0
+  fi
+  printf "  %s[?]%s %s [S/n]: " "$CYAN" "$R" "$1"
+  while :; do
+    ANS=""
+    read -r ANS
+    case "$ANS" in
+      ''|s|S|y|Y|si|SI|sí|SÍ|yes|YES) return 0 ;;
+      n|N|no|No|NO) return 1 ;;
+      *) printf 'Responde s (si) o n (no).\n' ;;
+    esac
+  done
+}
+
 DWLB_FONT_SIZE=10
 KB_LAYOUT="latam"
 KB_CONSOLE="la-latin1"
@@ -120,12 +175,14 @@ case "${ID:-unknown}" in
   void) FAMILIA="void" ;;
   arch|manjaro|endeavouros|garuda|artix|archcraft|cachyos|arcolinux|parabola) FAMILIA="arch" ;;
   fedora|nobara) FAMILIA="fedora" ;;
-  gentoo|funtoo) FAMILIA="gentoo" ;;
+  gentoo) FAMILIA="gentoo" ;;
+  funtoo) FAMILIA="funtoo" ;;
   devuan) FAMILIA="devuan" ;;
   debian|ubuntu|linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx) FAMILIA="debian" ;;
-  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *gentoo*|*funtoo*) FAMILIA="gentoo" ;; *devuan*) FAMILIA="devuan" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
+  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *funtoo*) FAMILIA="funtoo" ;; *gentoo*) FAMILIA="gentoo" ;; *devuan*) FAMILIA="devuan" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
 esac
-[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu, Gentoo/Funtoo y Devuan (y derivadas)."
+[ "$FAMILIA" = "funtoo" ] && err "Funtoo no esta soportado: el proyecto esta archivado. Usa Gentoo Linux."
+[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu, Gentoo y Devuan (y derivadas). Funtoo no esta soportado."
 info "Distro detectada: ${ID:-unknown} (familia: $FAMILIA)"
 # systemd es obligatorio salvo Void, Gentoo y Devuan. Devuan no se instala
 # ni se cambia a systemd: se selecciona el init que ya esta ejecutando como PID 1.
@@ -422,6 +479,20 @@ if [ -n "$TZONE" ] && [ -f "/usr/share/zoneinfo/$TZONE" ]; then
   ok "Zona horaria: $TZONE"
 else
   warn "No encontre la zona '$TZIN'; se deja la que ya tenias"
+fi
+
+# Componentes opcionales: preguntar primero por su instalacion. Enter/s
+# instala; n omite. Las opciones de linea de comando o variables evitan la
+# pregunta y conservan la omision solicitada.
+if [ "$DWL_SKIP_FIREFOX" != "1" ] && ! confirm_install "Instalar Firefox?"; then
+  DWL_SKIP_FIREFOX=1
+  info "Firefox omitido; Super+B usara otro navegador disponible y un Firefox ya instalado se conserva"
+fi
+if [ "$DWL_SKIP_NERD_FONTS" != "1" ] && ! confirm_install "Instalar Nerd Fonts? Sin ella, la barra y la terminal se veran peor esteticamente"; then
+  DWL_SKIP_NERD_FONTS=1
+fi
+if [ "$DWL_SKIP_NERD_FONTS" = "1" ]; then
+  warn "Nerd Fonts omitida: sin sus iconos, la barra y la terminal se veran peor esteticamente; usaran una fuente de respaldo"
 fi
 
 # Un paquete es "disponible" si tiene candidato instalable. Ojo: apt-cache show puede
@@ -1749,9 +1820,67 @@ build_wlroots_fuente(){
   return 0
 }
 
+# Devuelve una lista de paquetes sin los nombres indicados. Las listas del
+# instalador son separadas por espacios y no contienen comodines.
+dwl_filter_packages(){
+  _dfp_packages=$1
+  shift
+  _dfp_result=""
+  # shellcheck disable=SC2086
+  for _dfp_package in $_dfp_packages; do
+    _dfp_keep=1
+    for _dfp_omit in "$@"; do
+      if [ "$_dfp_package" = "$_dfp_omit" ]; then
+        _dfp_keep=0
+        break
+      fi
+    done
+    if [ "$_dfp_keep" -eq 1 ]; then
+      _dfp_result="${_dfp_result:+$_dfp_result }$_dfp_package"
+    fi
+  done
+  printf '%s\n' "$_dfp_result"
+}
+
+# Elige el comando de Super+B entre los navegadores realmente instalados.
+# Si Firefox se omite, se prioriza otro navegador; Firefox ya existente queda
+# como ultimo recurso para no dejar el atajo sin funcion.
+dwl_browser_command(){
+  _dbc_alternatives="chromium chromium-browser google-chrome google-chrome-stable brave brave-browser opera opera-stable vivaldi vivaldi-stable microsoft-edge microsoft-edge-stable epiphany qutebrowser midori floorp librewolf"
+  if [ "${DWL_SKIP_FIREFOX:-0}" = "1" ]; then
+    _dbc_candidates="$_dbc_alternatives firefox firefox-esr"
+  else
+    _dbc_candidates="firefox firefox-esr $_dbc_alternatives"
+  fi
+  # shellcheck disable=SC2086
+  for _dbc_candidate in $_dbc_candidates; do
+    if command -v "$_dbc_candidate" >/dev/null 2>&1; then
+      printf '%s\n' "$_dbc_candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Nerd Fonts aporta iconos, pero no es necesaria para compilar dwl. Se usa si
+# ya esta disponible; si no, se prefiere JetBrains Mono normal y luego monospace.
+dwl_font_family(){
+  if fc-list 2>/dev/null | grep -qi 'JetBrainsMono Nerd'; then
+    printf '%s\n' 'JetBrainsMono Nerd Font'
+  elif fc-list 2>/dev/null | grep -qi 'JetBrains Mono'; then
+    printf '%s\n' 'JetBrains Mono'
+  else
+    printf '%s\n' 'monospace'
+  fi
+}
+
 # Nerd Font para Fedora y Debian: ninguna la empaqueta; se baja la release
 # oficial de Nerd Fonts a ~/.local/share/fonts (sin tocarla si ya existe).
 nerd_font_github(){
+  if [ "${DWL_SKIP_NERD_FONTS:-0}" = "1" ]; then
+    info "Nerd Fonts omitida; no se descargara"
+    return 0
+  fi
   NF_DIR="$REAL_HOME/.local/share/fonts/JetBrainsMonoNerd"
   if fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd"; then
     ok "JetBrainsMono Nerd Font ya instalada"
@@ -1772,6 +1901,96 @@ nerd_font_github(){
     warn "No pude verificar/instalar la Nerd Font (checksum o descarga): la barra usara una fuente de respaldo"
   fi
   rm -f /tmp/JetBrainsMono-nf.zip
+}
+
+# ---------- Helpers Gentoo: USE flags y transacciones seguras ----------
+gentoo_use_atom_lines(){
+  for _gu_atom in "$@"; do
+    case "$_gu_atom" in
+      *\[*)
+        _gu_pkg=${_gu_atom%%\[*}
+        _gu_flags=${_gu_atom#*\[}
+        _gu_flags=${_gu_flags%\]}
+        printf '%s %s\n' "$_gu_pkg" "$(printf '%s' "$_gu_flags" | tr ',' ' ')"
+        ;;
+    esac
+  done
+}
+
+gentoo_write_use_flags(){
+  _gu_tmp=$(mktemp "${TMPDIR:-/tmp}/dwl-gentoo-use.XXXXXX") || return 1
+  _gu_missing="$_gu_tmp.missing"
+  if ! gentoo_use_atom_lines "$GENTOO_SEATD" "$GENTOO_DBUS" "$GENTOO_PIPEWIRE" "$GENTOO_WIREPLUMBER" >"$_gu_tmp"; then
+    rm -f "$_gu_tmp"
+    return 1
+  fi
+  if [ ! -s "$_gu_tmp" ]; then
+    rm -f "$_gu_tmp"
+    return 0
+  fi
+
+  # package.use puede ser un archivo o un directorio. En un directorio se usa
+  # un archivo propio, lexicograficamente tardio, sin sobrescribir los demas.
+  _gu_dest=${DWL_GENTOO_USE_DEST:-/etc/portage/package.use}
+  if [ -d "$_gu_dest" ]; then
+    _gu_file="$_gu_dest/zz-dwl"
+  elif [ -e "$_gu_dest" ]; then
+    _gu_file="$_gu_dest"
+  else
+    sudo mkdir -p "$_gu_dest" >/dev/null 2>&1 || { rm -f "$_gu_tmp"; return 1; }
+    _gu_file="$_gu_dest/zz-dwl"
+  fi
+
+  # Anade solo lineas ausentes: repetir el instalador no duplica configuracion.
+  : >"$_gu_missing" || { rm -f "$_gu_tmp"; return 1; }
+  while IFS= read -r _gu_line; do
+    [ -n "$_gu_line" ] || continue
+    if ! sudo grep -Fqx "$_gu_line" "$_gu_file" >/dev/null 2>&1; then
+      printf '%s\n' "$_gu_line" >>"$_gu_missing" || {
+        rm -f "$_gu_tmp" "$_gu_missing"
+        return 1
+      }
+    fi
+  done <"$_gu_tmp"
+  if [ -s "$_gu_missing" ]; then
+    if ! sudo tee -a "$_gu_file" <"$_gu_missing" >/dev/null 2>&1; then
+      rm -f "$_gu_tmp" "$_gu_missing"
+      return 1
+    fi
+  fi
+  rm -f "$_gu_tmp" "$_gu_missing"
+  ok "USE flags de Gentoo configurados en $_gu_file"
+}
+
+gentoo_greetd_vt(){
+  if [ "${FAMILIA:-}" = "gentoo" ] && [ "${INIT_SYS:-}" = "openrc" ]; then
+    printf '7\n'
+  else
+    printf '1\n'
+  fi
+}
+
+gentoo_firefox_package(){
+  if [ "${DWL_SKIP_FIREFOX:-0}" = "1" ]; then
+    return 0
+  fi
+  if gentoo_visible www-client/firefox-bin; then
+    printf '%s\n' www-client/firefox-bin
+  else
+    printf '%s\n' www-client/firefox
+  fi
+}
+
+gentoo_emerge(){
+  if [ "${DWL_NONINTERACTIVE:-0}" = "1" ]; then
+    _ge_ask=--ask=n
+  else
+    _ge_ask=--ask
+  fi
+  # No se ejecuta la transaccion real si la simulacion falla. En modo
+  # interactivo emerge pide confirmacion antes de aplicar los cambios.
+  sudo emerge "$_ge_ask" --verbose --update --deep --newuse --pretend "$@" >>"${WLR_LOG:-/tmp/dwl-gentoo-emerge.log}" 2>&1 || return 1
+  sudo emerge "$_ge_ask" --verbose --update --deep --newuse "$@"
 }
 
 if [ "$FAMILIA" = "void" ]; then
@@ -1807,6 +2026,14 @@ if [ "$FAMILIA" = "void" ]; then
   info "Instalando paquetes base para Void Linux..."
   # shellcheck disable=SC2086
   VOID_PKGS="base-devel git libinput-devel wayland-devel wayland-protocols libxkbcommon-devel $VOID_WLR $VOID_BUILD libseat-devel seatd xorg-server-xwayland mesa-dri libdrm-devel pango-devel cairo-devel pixman-devel libgudev-devel fcft-devel tllist foot wmenu fastfetch pipewire wireplumber alsa-pipewire swaybg swaylock grim slurp wl-clipboard brightnessctl curl procps-ng nano nerd-fonts lf mpv zathura zathura-pdf-poppler xdg-utils imv chrony firefox btop cowsay dbus pciutils greetd tuigreet turnstile"
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    VOID_PKGS="$(dwl_filter_packages "$VOID_PKGS" firefox)"
+    info "Firefox omitido en Void"
+  fi
+  if [ "$DWL_SKIP_NERD_FONTS" = "1" ]; then
+    VOID_PKGS="$(dwl_filter_packages "$VOID_PKGS" nerd-fonts)"
+    info "Nerd Fonts omitida en Void"
+  fi
   # shellcheck disable=SC2086
   sudo xbps-install -Sy $VOID_PKGS || for p in $VOID_PKGS; do sudo xbps-install -Sy "$p" >/dev/null 2>&1 || warn "No se pudo instalar: $p"; done
   GREETER_USER="greetd"
@@ -1886,6 +2113,10 @@ elif [ "$FAMILIA" = "fedora" ]; then
     # Dependencias de compilacion (nombres comprobados en el indice de Fedora 43/44)
     FEDORA_PKGS="$FEDORA_PKGS meson ninja-build libffi-devel expat-devel libxml2-devel systemd-devel libglvnd-devel mesa-libEGL-devel mesa-libgbm-devel vulkan-loader-devel vulkan-headers libxcb-devel xcb-util-wm-devel xcb-util-renderutil-devel xcb-util-image-devel xcb-util-errors-devel xcb-util-cursor-devel xcb-util-keysyms-devel xcb-util-devel xcb-util-xrm-devel libdisplay-info-devel libliftoff-devel hwdata libinput-devel libseat-devel libpciaccess-devel bison flex wayland-devel wayland-protocols-devel libxkbcommon-devel libdrm-devel pixman-devel glslang lcms2-devel"
   fi
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    FEDORA_PKGS="$(dwl_filter_packages "$FEDORA_PKGS" firefox)"
+    info "Firefox omitido en Fedora/Nobara"
+  fi
   # --skip-unavailable: un paquete que no existe en tu version no tumba la instalacion
   # shellcheck disable=SC2086
   sudo dnf install -y --skip-unavailable $FEDORA_PKGS || warn "dnf reporto errores (revisa la salida de arriba)"
@@ -1939,6 +2170,10 @@ elif [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
     swaybg swaylock grim slurp wl-clipboard brightnessctl lf mpv zathura zathura-pdf-poppler
     xdg-utils imv chrony firefox-esr btop cowsay dbus-daemon
     greetd tuigreet fonts-jetbrains-mono"
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    DEB_PKGS="$(dwl_filter_packages "$DEB_PKGS" firefox firefox-esr)"
+    info "Firefox omitido en Debian/Ubuntu/Devuan"
+  fi
   if [ "$FAMILIA" = "devuan" ]; then
     # El paquete Devuan/Debian libwlroots-0.20-dev declara una dependencia
     # dura en libsystemd-dev. No lo instalamos: compilamos wlroots con las
@@ -1995,18 +2230,23 @@ elif [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
     dpkg -s "$p" >/dev/null 2>&1 || warn "No se instalo: $p"
   done
 
-  # Firefox: si apt no lo trae (Ubuntu), se instala como snap
-  case " $DEB_OK " in
-    *" firefox-esr "*) ;;
-    *) if command -v snap >/dev/null 2>&1; then
-         if snap list firefox >/dev/null 2>&1; then ok "Firefox (snap) ya instalado"
-         else info "Instalando Firefox como snap..."
-              sudo snap install firefox >/dev/null 2>&1 || warn "No se pudo instalar Firefox (snap): Super+B no abrira nada"
-         fi
-       else
-         warn "Sin Firefox en apt ni snap: instalalo a mano (Super+B lo abre)"
-       fi ;;
-  esac
+  # Firefox: si apt no lo trae (Ubuntu), se instala como snap. Al omitirlo no
+  # se consulta ni se instala snap, y un Firefox existente no se desinstala.
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    info "Firefox omitido; no se instalara y Super+B usara otro navegador disponible"
+  else
+    case " $DEB_OK " in
+      *" firefox-esr "*) ;;
+      *) if command -v snap >/dev/null 2>&1; then
+           if snap list firefox >/dev/null 2>&1; then ok "Firefox (snap) ya instalado"
+           else info "Instalando Firefox como snap..."
+                sudo snap install firefox >/dev/null 2>&1 || warn "No se pudo instalar Firefox (snap): Super+B usara otro navegador o wmenu"
+           fi
+         else
+           warn "Sin Firefox en apt ni snap: instalalo a mano o Super+B usara otro navegador"
+         fi ;;
+    esac
+  fi
 
   nerd_font_github
 
@@ -2062,6 +2302,13 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     portageq has_version / "$1" >/dev/null 2>&1
   }
 
+  GENTOO_FIREFOX=$(gentoo_firefox_package)
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    info "Firefox omitido en Gentoo; no se seleccionara ningun paquete"
+  else
+    info "Navegador Gentoo: $GENTOO_FIREFOX"
+  fi
+
   # Nombres comprobados contra el arbol oficial de Gentoo. Los paquetes
   # opcionales de GURU (lf y brightnessctl) se filtran igual que el resto.
   GENTOO_PKGS="dev-build/make sys-devel/gcc dev-util/pkgconf dev-build/meson dev-build/ninja
@@ -2073,7 +2320,7 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     gui-terms/foot gui-apps/wmenu app-misc/fastfetch
     gui-apps/swaybg gui-apps/swaylock gui-apps/grim gui-apps/slurp gui-apps/wl-clipboard
     media-video/mpv app-text/zathura app-text/zathura-pdf-poppler media-gfx/imv
-    net-misc/chrony www-client/firefox sys-process/btop games-misc/cowsay
+    net-misc/chrony $GENTOO_FIREFOX sys-process/btop games-misc/cowsay
     app-misc/lf app-misc/brightnessctl"
 
   # Dependencias adicionales para compilar wlroots si el slot 0.20 no esta
@@ -2129,19 +2376,16 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     GENTOO_SEATD="sys-auth/seatd[server,systemd]"
     GENTOO_DBUS="sys-apps/dbus[systemd]"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,systemd]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa,systemd]"
     GENTOO_WIREPLUMBER="media-video/wireplumber[systemd]"
   elif portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
     GENTOO_SEATD="sys-auth/seatd[server,elogind]"
     GENTOO_DBUS="sys-apps/dbus[elogind]"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,elogind]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa,elogind]"
     GENTOO_WIREPLUMBER="media-video/wireplumber[elogind]"
   else
     GENTOO_SEATD="sys-auth/seatd[server]"
     GENTOO_DBUS="sys-apps/dbus"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa]"
     GENTOO_WIREPLUMBER="media-video/wireplumber"
     warn "No hay elogind instalado: seatd se instalara sin logind y tuigreet ira sin botones de power."
   fi
@@ -2151,29 +2395,25 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     GENTOO_INSTALL="$GENTOO_INSTALL gui-libs/greetd gui-apps/tuigreet"
   fi
 
+  gentoo_write_use_flags || err "No se pudo configurar los USE flags de Gentoo en package.use"
   info "Instalando paquetes para Gentoo con Portage..."
-  # --newuse es necesario para activar server/elogind/systemd en paquetes ya
-  # instalados. Si una atom falla, se reintenta uno por uno como en las demás
-  # familias para que un paquete opcional no tumbe toda la instalacion.
+  # gentoo_emerge hace primero --pretend y solo despues aplica la transaccion.
+  # En modo interactivo --ask permite revisar los cambios antes de confirmar.
   # Noglob evita que los corchetes de los atoms con USE flags se expandan.
   set -f
-  # shellcheck disable=SC2086
-  if ! sudo emerge --ask=n --verbose --update --deep --newuse $GENTOO_INSTALL; then
-    warn "emerge no pudo instalar todo junto; reintentando paquete por paquete"
+  if ! gentoo_emerge $GENTOO_INSTALL; then
+    warn "emerge no pudo instalar todo junto; se comprueba paquete por paquete"
     for p in $GENTOO_INSTALL; do
-      sudo emerge --ask=n --verbose --update --deep --newuse "$p" >/dev/null 2>&1 \
+      gentoo_emerge "$p" >/dev/null 2>&1 \
         || warn "No se pudo instalar: $p"
     done
   fi
   set +f
 
-  # Si PulseAudio u otra configuracion local impide sound-server, se reintenta
-  # desactivando tambien pipewire-alsa: el ebuild exige sound-server para ese
-  # flag. No se obliga a desinstalar PulseAudio automaticamente.
+  # No se desactivan flags automaticamente para sortear un conflicto local:
+  # hacerlo podria dejar PipeWire sin audio y configuracion contradictoria.
   if ! portageq has_version / 'media-video/pipewire[sound-server,pipewire-alsa]' >/dev/null 2>&1; then
-    warn "No se pudo activar sound-server; se reintentara PipeWire sin ese flag"
-    sudo emerge --ask=n --verbose --update --deep --newuse "$GENTOO_PIPEWIRE_FALLBACK" >/dev/null 2>&1 \
-      || warn "No se pudo instalar PipeWire con la configuracion alternativa"
+    warn "No se pudo activar sound-server; revisa package.use y emerge --pretend media-video/pipewire"
   fi
   for c in pipewire wireplumber wpctl; do
     command -v "$c" >/dev/null 2>&1 || warn "Audio: falta '$c' despues de emerge"
@@ -2246,6 +2486,15 @@ else
 
   # Lista SIN wlroots: el nombre cambia cada serie (0.18 -> 0.19 -> 0.20...)
   ARCH_PKGS="base-devel git libinput wayland wayland-protocols libxkbcommon seatd xorg-xwayland mesa libdrm pango cairo pixman fcft tllist foot wmenu fastfetch pipewire wireplumber pipewire-alsa pipewire-pulse swaybg swaylock grim slurp wl-clipboard brightnessctl curl procps-ng nano ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols ttf-nerd-fonts-symbols-mono lf mpv zathura zathura-pdf-poppler xdg-utils imv chrony firefox btop cowsay dbus pciutils greetd greetd-tuigreet"
+
+  if [ "$DWL_SKIP_FIREFOX" = "1" ]; then
+    ARCH_PKGS="$(dwl_filter_packages "$ARCH_PKGS" firefox)"
+    info "Firefox omitido en Arch"
+  fi
+  if [ "$DWL_SKIP_NERD_FONTS" = "1" ]; then
+    ARCH_PKGS="$(dwl_filter_packages "$ARCH_PKGS" ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols ttf-nerd-fonts-symbols-mono)"
+    info "Nerd Fonts omitida en Arch"
+  fi
 
   # --- wlroots 0.20.x: la de los repos si existe, si no se compila desde fuente ---
   # (wlroots0.20 es el nombre del paquete de Arch en la serie 0.20; 0.19 y 0.18 no sirven a dwl)
@@ -2408,20 +2657,33 @@ apply_patch "cerrar Super+Q" \
 apply_patch "sin flotantes (quita togglefloating de teclado y raton)" '/togglefloating/d'
 
 # 7) Atajos extra: se insertan AL PRINCIPIO de keys[] (dwl usa la primera
-#    coincidencia, asi que ganan a los de por defecto).
+#    coincidencia, asi que ganan a los de por defecto). Super+B siempre conserva
+#    una funcion: usa el navegador detectado o wmenu como respaldo.
+BROWSER_CMD="$(dwl_browser_command)"
+if [ -n "$BROWSER_CMD" ]; then
+  info "Super+B abrira el navegador: $BROWSER_CMD"
+else
+  BROWSER_CMD="wmenu-run"
+  warn "No se encontro un navegador instalado; Super+B abrira el lanzador wmenu"
+fi
 KEYS_FILE="$(mktemp 2>/dev/null || echo /tmp/dwl-keys.$$)"
 cat > "$KEYS_FILE" <<KEYS
 	{ MODKEY,                    XKB_KEY_f,           togglefullscreen, {0} },
-	{ MODKEY,                    XKB_KEY_b,           spawn,            SHCMD("firefox &") },
+KEYS
+printf '\t{ MODKEY,                    XKB_KEY_b,           spawn,            SHCMD("%s &") },\n' "$BROWSER_CMD" >> "$KEYS_FILE"
+cat >> "$KEYS_FILE" <<KEYS
 	{ MODKEY,                    XKB_KEY_r,           spawn,            SHCMD("foot -e lf &") },
 	{ MODKEY,                    XKB_KEY_t,           spawn,            {.v = termcmd} },
 	{ MODKEY,                    XKB_KEY_w,           spawn,            SHCMD("/usr/local/bin/dwlb-toggle") },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_w,           spawn,            SHCMD("/usr/local/bin/dwlb-flip") },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_e,           quit,             {0} },
 KEYS
+# Sustituir cualquier Super+B previo por el navegador seleccionado, sin
+# eliminar el atajo ni afectar a combinaciones con modificadores distintos.
 if grep -q '^static const Key keys\[\] = {' config.h; then
+  sed -i '/^[[:space:]]*{[[:space:]]*MODKEY,[[:space:]]*XKB_KEY_b,/d' config.h
   sed -i "/^static const Key keys\[\] = {/r $KEYS_FILE" config.h
-  ok "  config.h: atajos extra (Firefox, lf, barra, salir, tiling)"
+  ok "  config.h: atajos extra aplicados (Super+B: $BROWSER_CMD)"
 else
   warn "  config.h: no encontre el array keys[] (atajos extra omitidos)"
 fi
@@ -2561,10 +2823,12 @@ hdr "TEMA DE LA BARRA Y TERMINAL"
 # dwlb NO lee un archivo de config por si mismo: sus opciones van por linea
 # de comandos. /usr/local/bin/dwl-status-runner lee este archivo (una opcion
 # por linea, '#' = comentario) y se las pasa a dwlb al arrancar.
+DWL_FONT_FAMILY="$(dwl_font_family)"
+info "Fuente para dwlb y foot: $DWL_FONT_FAMILY"
 sudo -u "$REAL_USER" mkdir -p "$REAL_HOME/.config/dwlb"
 cat > "$REAL_HOME/.config/dwlb/config" <<EOF
 # Tema de la barra (dwlb). Colores RRGGBB o RRGGBBAA (AA = opacidad, bf = 75%).
--font "JetBrainsMono Nerd Font:size=$DWLB_FONT_SIZE"
+-font "$DWL_FONT_FAMILY:size=$DWLB_FONT_SIZE"
 -vertical-padding 6
 -no-bottom
 -tags 9 1 2 3 4 5 6 7 8 9
@@ -2604,7 +2868,7 @@ FOOT_COLORS_SEC="$(foot_colors_sec)"
 [ -f "$FOOT_INI" ] && [ ! -f "$FOOT_INI.bak" ] && cp "$FOOT_INI" "$FOOT_INI.bak"
 cat > "$FOOT_INI" <<EOF
 [main]
-font=JetBrainsMono Nerd Font:size=$DWLB_FONT_SIZE
+font=$DWL_FONT_FAMILY:size=$DWLB_FONT_SIZE
 
 $FOOT_COLORS_SEC
 background=1a1b26
@@ -2784,7 +3048,7 @@ cat > "$REAL_HOME/Atajos.txt" <<'ATAJ'
    Super + D                Lanzador de aplicaciones (wmenu)
    Super + Enter            Terminal (foot)
    Super + T                Terminal (foot)
-   Super + B                Firefox
+   Super + B                __BROWSER__
    Super + R                Gestor de archivos (lf)
    Super + Q                Cerrar la ventana
    Super + J / Super + K    Siguiente / anterior ventana
@@ -2828,6 +3092,8 @@ cat > "$REAL_HOME/Atajos.txt" <<'ATAJ'
    nano ~/Atajos.txt              Esta chuleta
 ------------------------------------------------
 ATAJ
+# Mantener Super+B en la chuleta y mostrar el comando realmente elegido.
+sed -i "s|__BROWSER__|$BROWSER_CMD|" "$REAL_HOME/Atajos.txt"
 sudo chown "$REAL_USER:$REAL_USER" "$REAL_HOME/Atajos.txt" 2>/dev/null
 ok "Chuleta de atajos en ~/Atajos.txt"
 
@@ -3068,9 +3334,11 @@ else
 fi
 
 # --- 4) /etc/greetd/config.toml ---
+# Gentoo OpenRC suele tener agetty en /etc/inittab: tty7 evita el choque.
+GREETD_VT=$(gentoo_greetd_vt)
 sudo tee /etc/greetd/config.toml >/dev/null <<TOML
 [terminal]
-vt = 1
+vt = $GREETD_VT
 
 [default_session]
 command = "$GREETER_COMMAND"
@@ -3231,7 +3499,7 @@ elif [ "$FAMILIA" = "devuan" ]; then
 
 elif [ "$FAMILIA" = "gentoo" ] && [ "$INIT_SYS" = "openrc" ]; then
 
-  # --- 6c) OpenRC (Gentoo/Funtoo) ---
+  # --- 6c) OpenRC (Gentoo) ---
   # El ebuild oficial de greetd instala la unidad de systemd, pero no un
   # script de OpenRC. Creamos uno propio con ruta absoluta y registro en /var/log.
   sudo tee /etc/init.d/greetd >/dev/null <<EOF
@@ -3258,11 +3526,16 @@ EOF
   done
 
   # En OpenRC el servicio se llama agetty.tty1 (no agetty-tty1 como en Void).
-  sudo rc-update del agetty.tty1 default >/dev/null 2>&1 || true
+  # Gentoo OpenRC usa tty7: conservar agetty.tty1 evita el choque con inittab.
+  if [ "$GREETD_VT" = "1" ]; then
+    sudo rc-update del agetty.tty1 default >/dev/null 2>&1 || true
+  else
+    info "greetd usara tty$GREETD_VT; se conserva agetty.tty1"
+  fi
   if [ "${IN_SESSION:-0}" -eq 1 ]; then
     warn "Sesion activa: greetd queda habilitado para el proximo arranque; no se detendra tu sesion actual."
     DEFERRED=1
-  else
+  elif [ "$GREETD_VT" = "1" ]; then
     sudo rc-service agetty.tty1 stop >/dev/null 2>&1 || true
   fi
 
@@ -3374,7 +3647,7 @@ elif [ "${DEFERRED:-0}" -eq 1 ]; then
   echo
 else
   echo " greetd ya esta habilitado y verificado."
-  echo " Tras reiniciar veras tuigreet directamente en tty1."
+  echo " Tras reiniciar veras tuigreet directamente en tty$GREETD_VT."
 fi
 if [ "$USE_GREETD" = 1 ]; then
 echo " Inicia sesion con tu usuario y entras a dwl."
@@ -3390,7 +3663,11 @@ echo "   Gentoo OpenRC:  sudo rc-service greetd status"
 echo "                   sudo tail -n 30 /var/log/greetd.err.log"
 echo "   Arch, Fedora, Debian y Gentoo (systemd):  systemctl status greetd"
 echo "          journalctl -u greetd -b"
-echo "   (recuerda: tty2..tty6 siguen con agetty, entra por ahi)"
+if [ "$GREETD_VT" = "1" ]; then
+  echo "   (recuerda: tty2..tty6 siguen con agetty, entra por ahi)"
+else
+  echo "   (greetd esta en tty$GREETD_VT; agetty.tty1 se conserva en Gentoo OpenRC)"
+fi
 echo
 fi
 echo " Atajos:  Super+Enter terminal    Super+d menu"
@@ -3399,8 +3676,5 @@ echo "          Super+Shift+e salir de sesion"
 line
 [ "${FINAL_ERROR:-0}" -eq 1 ] && err "Revisa los errores de arriba antes de reiniciar."
 ok "Instalacion v$VERSION completada. Realiza ${B}sudo reboot${R} para cargar todo sin problema."
-# Autoborrado del propio instalador (solo si existe y es el directorio del repo)
-if [ -d "${REAL_HOME:?}/dwl-instalador" ]; then
-  rm -rf "${REAL_HOME:?}/dwl-instalador"
-fi
+# No se borra el directorio del instalador: puede contener cambios del usuario.
 exit 0

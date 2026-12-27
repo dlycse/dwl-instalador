@@ -10,7 +10,7 @@ Lista de los atajos que **realmente configura** el instalador (**v1.0.44**). Si 
 > nano ~/Atajos.txt
 > ```
 
-> ⚠️ **Estado de prueba:** los cambios de 1.0.23 a 1.0.41 están pendientes de prueba en cada distro. Los atajos marcados con *(pendiente de prueba)* no están confirmados en ningún equipo. El soporte de Gentoo/Funtoo de 1.0.43 también está pendiente de prueba en hardware real.
+> ⚠️ **Estado de prueba:** los cambios de 1.0.23 a 1.0.41 están pendientes de prueba en cada distro. Los atajos marcados con *(pendiente de prueba)* no están confirmados en ningún equipo. El soporte de Gentoo sigue pendiente de validación en una VM limpia con OpenRC y systemd. Funtoo no está soportado.
 
 ---
 
@@ -50,7 +50,7 @@ Lista de los atajos que **realmente configura** el instalador (**v1.0.44**). Si 
 | `Super` + `B` | **Firefox** |
 | `Super` + `R` | **lf**, gestor de archivos (dentro de foot) |
 
-> En **Gentoo/Funtoo**, `lf` y `brightnessctl` pueden estar en **GURU** y requerir keywords de testing. Si el instalador los omite, instálalos aparte; `Super+R` necesita `lf`.
+> En **Gentoo**, `lf` y `brightnessctl` pueden estar en **GURU** y requerir keywords de testing. Si el instalador los omite, instálalos aparte; `Super+R` necesita `lf`.
 
 ---
 
