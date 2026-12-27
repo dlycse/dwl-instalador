@@ -1,0 +1,17 @@
+# Build artifacts / caches
+*.iso
+*.iso.gz
+void-mklive/
+workdir/
+/tmp/installer/
+/tmp/dwl-*/
+/tmp/JetBrainsMono*
+
+# Local runtime state (not part of the repo)
+.dwl-local
+*.log
+
+# Editor / OS cruft
+*~
+.*.swp
+.DS_Store

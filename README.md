@@ -1,6 +1,6 @@
 # dwl-instalador
 
-> ### VERSIÓN 1.0.41
+> ### VERSIÓN 1.0.42
 > - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), y **Debian** puro recomendado aunque puede funcionar en derivadas (apt + systemd).
 > - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE) y Debian 13.7.
 > - **Fedora 43 y anteriores:** dwl necesita wlroots 0.20. Si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos).
@@ -128,6 +128,17 @@ chmod +x install-dwl.sh
 ```bash
 ./install-dwl.sh
 ```
+
+> **Modo no interactivo:** define `DWL_NONINTERACTIVE=1` para que el instalador
+> use los valores por defecto (teclado `latam`, zona `America/Bogota`, sin kernel
+> nuevo, conservar el gestor de sesión actual) y no haga preguntas. Es útil para
+> automatizar la instalación (p. ej. dentro de la ISO).
+>
+> ```bash
+> DWL_NONINTERACTIVE=1 ./install-dwl.sh
+> ```
+>
+> `./install-dwl.sh --help` muestra el uso y sale sin tocar el sistema.
 
 > Si tu copia del archivo tiene otro nombre, usa ese nombre en los pasos 3 y 4.
 

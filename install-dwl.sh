@@ -1,11 +1,30 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.41 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu)
+# install-dwl v1.0.42 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu)
 # ============================================================
 set +e
 
-VERSION="1.0.41"
-BUILD="prueba (revision de dudas: version fijada, checksum, Void, Fedora, chuleta)"
+VERSION="1.0.42"
+BUILD="revision: seguridad, backups, dwlb fijado, Nerd Font con checksum, CI"
+
+# --help: muestra uso y sale (sin tocar el sistema)
+case "${1:-}" in
+  --help|-h)
+    cat <<'USO'
+Uso: ./install-dwl.sh [--help]
+
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara y Debian/Ubuntu.
+Es interactivo: pregunta teclado, zona horaria, kernel (Void) y gestor de sesion.
+Requiere sudo y conexion a internet. Al terminar pide reiniciar.
+
+Variables utiles (opcionales):
+  DWL_NONINTERACTIVE=1  responde con los valores por defecto
+                        (teclado latam, America/Bogota, sin kernel nuevo,
+                         conservar gestor de sesion actual)
+USO
+    exit 0
+    ;;
+esac
 
 APT_LOCK="-o DPkg::Lock::Timeout=900"
 TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
@@ -48,6 +67,12 @@ warn(){ printf "  %s⚠%s %s\n" "$YEL" "$R" "$1"; }
 ok(){   printf "  %s✓%s %s\n" "$GRN" "$R" "$1"; }
 err(){  printf "  %s✗%s %s\n" "$RED" "$R" "$1"; exit 1; }
 confirm(){
+  # En modo no interactivo (DWL_NONINTERACTIVE=1) responde NO por defecto
+  # (comportamiento conservador: no toma acciones que el usuario no pidio).
+  if [ "${DWL_NONINTERACTIVE:-0}" = "1" ]; then
+    printf "  %s[?]%s %s [s/N]: (no interactivo -> NO)\n" "$CYAN" "$R" "$1"
+    return 1
+  fi
   printf "  %s[?]%s %s [s/N]: " "$CYAN" "$R" "$1"
   read -r ANS
   case "$ANS" in s|S|y|Y|si|SI|yes|YES) return 0;; *) return 1;; esac
@@ -332,15 +357,19 @@ nerd_font_github(){
     ok "JetBrainsMono Nerd Font ya instalada"
     return 0
   fi
-  info "Descargando JetBrainsMono Nerd Font..."
-  if curl -fsSL --max-time 180 -o /tmp/JetBrainsMono-nf.zip \
-       "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" \
-     && sudo -u "$REAL_USER" mkdir -p "$NF_DIR" \
-     && sudo -u "$REAL_USER" unzip -oq /tmp/JetBrainsMono-nf.zip -d "$NF_DIR"; then
-    sudo -u "$REAL_USER" fc-cache -f "$NF_DIR" >/dev/null 2>&1
-    ok "JetBrainsMono Nerd Font instalada en $NF_DIR"
+  info "Descargando JetBrainsMono Nerd Font (v3.5.1)..."
+  # Version fijada + checksum: 'latest' puede cambiar de contenido sin avisar.
+  NF_VER="3.5.1"
+  NF_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v${NF_VER}/JetBrainsMono.zip"
+  NF_SHA256="fab782a66f7d3019da64f6572db9fc5d3a4bcb19f9fa13e2d8a62e3693d6396e"
+  if curl -fsSL --max-time 180 -o /tmp/JetBrainsMono-nf.zip "$NF_URL" \
+     && echo "$NF_SHA256  /tmp/JetBrainsMono-nf.zip" | sha256sum -c - >/dev/null 2>&1; then
+    sudo -u "$REAL_USER" mkdir -p "$NF_DIR" \
+      && sudo -u "$REAL_USER" unzip -oq /tmp/JetBrainsMono-nf.zip -d "$NF_DIR" \
+      && sudo -u "$REAL_USER" fc-cache -f "$NF_DIR" >/dev/null 2>&1 \
+      && ok "JetBrainsMono Nerd Font v$NF_VER instalada en $NF_DIR"
   else
-    warn "No pude instalar la Nerd Font: la barra usara una fuente de respaldo"
+    warn "No pude verificar/instalar la Nerd Font (checksum o descarga): la barra usara una fuente de respaldo"
   fi
   rm -f /tmp/JetBrainsMono-nf.zip
 }
@@ -674,6 +703,10 @@ cd dwl || err "No se pudo entrar en $REAL_HOME/dwl"
 DWL_COMMIT="01db8aea354fe38dea5d4db82285d7dd51b99385"
 sudo -u "$REAL_USER" git cat-file -e "$DWL_COMMIT" 2>/dev/null || sudo -u "$REAL_USER" git fetch -q origin
 sudo -u "$REAL_USER" git checkout -q --detach "$DWL_COMMIT" || warn "No pude fijar dwl a $DWL_COMMIT: se usa el dwl que haya en ~/dwl."
+
+# dwlb tambien se fija a un commit para que la barra no cambie de repente
+# entre ejecuciones del instalador.
+DWLB_COMMIT="48dbe00bdb98a1ae6a0e60558ce14503616aa759"
 [ "$(stat -c %U . 2>/dev/null)" != "$REAL_USER" ] && sudo chown -R "$REAL_USER:$REAL_USER" .
 rm -f config.h
 cp config.def.h config.h
@@ -854,6 +887,10 @@ info "Compilando dwlb (barra de estado)..."
 cd "$REAL_HOME" || exit 1
 [ ! -d dwlb ] && sudo -u "$REAL_USER" git clone https://github.com/kolunmi/dwlb.git
 cd dwlb || err "No se pudo entrar en $REAL_HOME/dwlb"
+# Fijar dwlb al commit conocido (y compatible con el parche de compatibilidad de arriba)
+sudo -u "$REAL_USER" git fetch -q origin 2>/dev/null
+sudo -u "$REAL_USER" git checkout -q --detach "$DWLB_COMMIT" 2>/dev/null \
+  || warn "No pude fijar dwlb a $DWLB_COMMIT: se usa la rama por defecto."
 [ "$(stat -c %U . 2>/dev/null)" != "$REAL_USER" ] && sudo chown -R "$REAL_USER:$REAL_USER" .
 [ -f config.def.h ] && [ ! -f config.h ] && cp config.def.h config.h
 # Parche compatibilidad versiones nuevas de wayland
@@ -1559,5 +1596,8 @@ echo "          Super+Shift+e salir de sesion"
 line
 [ "${FINAL_ERROR:-0}" -eq 1 ] && err "Revisa los errores de arriba antes de reiniciar."
 ok "Instalacion v$VERSION completada. Realiza ${B}sudo reboot${R} para cargar todo sin problema."
-rm -rf "${REAL_HOME:?}/dwl-instalador"
+# Autoborrado del propio instalador (solo si existe y es el directorio del repo)
+if [ -d "${REAL_HOME:?}/dwl-instalador" ]; then
+  rm -rf "${REAL_HOME:?}/dwl-instalador"
+fi
 exit 0
