@@ -17,8 +17,9 @@ Uso: ./install-dwl.sh [--without-firefox] [--without-nerd-fonts] [--help]
 Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
 También detecta derivadas comunes de esas familias; no es compatibilidad universal.
 Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
-Artix y Funtoo no estan soportados; las derivadas incompatibles se explican
-antes de pedir sudo o instalar paquetes.
+Artix, Funtoo y los sistemas inmutables (ostree) no estan soportados;
+las derivadas incompatibles se explican antes de pedir sudo o instalar paquetes.
+MX Linux requiere systemd; con sysvinit se rechaza.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void), si instalar
 Firefox y Nerd Fonts, y gestor de sesion. Sin Nerd Fonts, la barra y la
 terminal se veran peor esteticamente.
@@ -66,7 +67,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 # Rutas reales por defecto. Los prefijos permiten probar las funciones Devuan
-# contra un root temporal y la deteccion con os-release/systemd ficticios,
+# contra un root temporal y la deteccion con os-release/systemd/ostree ficticios,
 # sin instalar paquetes ni tocar el sistema.
 DWL_DEVUAN_ETC=${DWL_DEVUAN_ETC:-/etc}
 DWL_DEVUAN_VAR=${DWL_DEVUAN_VAR:-/var}
@@ -77,6 +78,7 @@ DWL_DEVUAN_PROC=${DWL_DEVUAN_PROC:-/proc}
 DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
 DWL_OS_RELEASE=${DWL_OS_RELEASE:-/etc/os-release}
 DWL_SYSTEMD_DIR=${DWL_SYSTEMD_DIR:-/run/systemd/system}
+DWL_OSTREE_BOOTED=${DWL_OSTREE_BOOTED:-/run/ostree-booted}
 
 APT_LOCK="-o DPkg::Lock::Timeout=900"
 TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
@@ -225,6 +227,11 @@ dwl_check_distro_compatibility(){
     return 1
   fi
 
+  if [ "${DISTRO_ID:-}" = "mx" ] && [ ! -d "$DWL_SYSTEMD_DIR" ]; then
+    COMPAT_REASON="MX Linux suele usar sysvinit; este instalador requiere systemd para la familia Debian. No se instalarán paquetes."
+    return 1
+  fi
+
   case "$FAMILIA" in
     arch|fedora|debian)
       if [ ! -d "$DWL_SYSTEMD_DIR" ]; then
@@ -265,6 +272,12 @@ dwl_check_distro_compatibility(){
       fi
       ;;
   esac
+  # Los sistemas inmutables no permiten estas escrituras ni cambios de init.
+  # El prefijo permite probar el rechazo sin crear /run/ostree-booted.
+  if [ -e "${DWL_OSTREE_BOOTED:-/run/ostree-booted}" ]; then
+    COMPAT_REASON="Los sistemas inmutables (ostree) no estan soportados. No se instalarán paquetes."
+    return 1
+  fi
   return 0
 }
 
@@ -279,7 +292,7 @@ if ! dwl_check_distro_compatibility; then
   err "$COMPAT_REASON"
 fi
 if [ "$DISTRO_DERIVADA" = "1" ]; then
-  warn "Derivada detectada: $DISTRO_ID. Se usará el camino de $FAMILIA; los nombres de paquetes y repositorios pueden variar."
+  warn "Derivada detectada: $DISTRO_ID. Se comprobará el camino de $FAMILIA; los nombres de paquetes y repositorios pueden variar."
 fi
 
 # Devuan puede tener varios init instalados a la vez. No basta con encontrar
@@ -2505,8 +2518,7 @@ elif [ "$FAMILIA" = "gentoo" ]; then
   if ! gentoo_emerge $GENTOO_INSTALL; then
     warn "emerge no pudo instalar todo junto; se comprueba paquete por paquete"
     for p in $GENTOO_INSTALL; do
-      gentoo_emerge "$p" >/dev/null 2>&1 \
-        || warn "No se pudo instalar: $p"
+      gentoo_emerge "$p" || warn "No se pudo instalar: $p"
     done
   fi
   set +f

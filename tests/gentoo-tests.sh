@@ -319,6 +319,14 @@ test_emerge_stops_after_failed_pretend(){
   assert_file_has "$EMERGE_LOG" '--pretend'
 }
 
+test_emerge_retry_keeps_output(){
+  if grep -Fq 'gentoo_emerge "$p" >/dev/null 2>&1' "$INSTALLER"; then
+    printf 'emerge retry output is suppressed\n' >&2
+    return 1
+  fi
+  assert_file_has "$INSTALLER" 'gentoo_emerge "$p" || warn "No se pudo instalar: $p"'
+}
+
 test_static_safety_guards(){
   if grep -Fq 'rm -rf "${REAL_HOME:?}/dwl-instalador"' "$INSTALLER"; then
     return 1
@@ -344,6 +352,7 @@ run_test 'Browser shortcut replacement and fallback' test_browser_shortcut
 run_test 'Browser name in shortcuts cheatsheet' test_browser_cheatsheet
 run_test 'emerge pretend and ask modes' test_emerge_pretend_and_ask
 run_test 'emerge stops after failed pretend' test_emerge_stops_after_failed_pretend
+run_test 'emerge retry keeps output visible' test_emerge_retry_keeps_output
 run_test 'static safety guards' test_static_safety_guards
 
 printf '1..%d\n' "$TEST_N"

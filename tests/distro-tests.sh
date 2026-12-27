@@ -91,7 +91,6 @@ test_common_derivatives(){
   assert_distro kali debian debian 1 || return 1
   assert_distro raspbian debian debian 1 || return 1
   assert_distro neon ubuntu debian 1 || return 1
-  assert_distro mx debian debian 1 || return 1
   assert_distro deepin debian debian 1 || return 1
   assert_distro kubuntu ubuntu debian 1 || return 1
   assert_distro xubuntu ubuntu debian 1 || return 1
@@ -132,6 +131,26 @@ test_known_derivative_requirements(){
     export PATH
     DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system"
     dwl_detect_distro nobara fedora
+    dwl_check_distro_compatibility
+  )
+}
+
+test_mx_requires_systemd(){
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$TMP_ROOT/no-systemd"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    assert_distro mx debian debian 1 || exit 1
+    if dwl_check_distro_compatibility; then exit 1; fi
+    case "$COMPAT_REASON" in *MX*sysvinit*systemd*) exit 0 ;; *) exit 1 ;; esac
+  ) || return 1
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro mx debian || exit 1
     dwl_check_distro_compatibility
   )
 }
@@ -185,12 +204,36 @@ test_reject_before_privileges_or_packages(){
   done
 }
 
+test_ostree_rejected_before_privileges(){
+  _case="$TMP_ROOT/ostree"
+  mkdir -p "$_case" || return 1
+  : > "$_case/ostree-booted" || return 1
+  printf 'ID=fedora\nID_LIKE="fedora"\n' > "$_case/os-release" || return 1
+  _calls="$_case/calls"
+  _out="$_case/out"
+  rm -f "$_calls"
+  if CALL_LOG="$_calls" DWL_OS_RELEASE="$_case/os-release" \
+    DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system" DWL_OSTREE_BOOTED="$_case/ostree-booted" \
+    DWL_NONINTERACTIVE=1 sh "$INSTALLER" > "$_out" 2>&1; then
+    return 1
+  fi
+  if [ -e "$_calls" ]; then
+    printf 'sudo, package manager or network command was called for ostree\n' >&2
+    cat "$_calls" >&2
+    return 1
+  fi
+  assert_file_has "$_out" 'sistemas inmutables (ostree)' || return 1
+  assert_file_has "$_out" 'No se instalarán paquetes'
+}
+
 run_test 'Base distributions' test_base_distros
 run_test 'Common derivatives' test_common_derivatives
 run_test 'Unknown and incompatible derivatives' test_unknown_and_incompatible_derivatives
 run_test 'Known derivative requirements' test_known_derivative_requirements
+run_test 'MX Linux requires systemd' test_mx_requires_systemd
 run_test 'Incompatible requirements are explained' test_incompatible_requirements_are_explained
 run_test 'Rejection before privileges, packages or network' test_reject_before_privileges_or_packages
+run_test 'Ostree rejection before privileges' test_ostree_rejected_before_privileges
 
 printf '1..%d\n' "$TEST_N"
 [ "$FAILURES" -eq 0 ]
