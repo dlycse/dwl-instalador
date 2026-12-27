@@ -121,9 +121,10 @@ case "$FAMILIA" in
   void|gentoo) ;;
   *) [ -d /run/systemd/system ] || err "Este instalador necesita systemd (${ID:-tu distro} no lo usa: Artix con OpenRC/runit no esta soportado)." ;;
 esac
-# Detectar el init REAL para el bloque final de greetd (Gentoo puede ser OpenRC o systemd)
-if [ -d /run/systemd/system ]; then INIT_SYS=systemd
-elif [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
+# Detectar el init REAL para el bloque final de greetd. Void siempre usa
+# runit; en Gentoo se distingue entre OpenRC y systemd por el init activo.
+if [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
+elif [ -d /run/systemd/system ]; then INIT_SYS=systemd
 elif command -v rc-update >/dev/null 2>&1 || [ -x /sbin/rc-update ] || [ -x /usr/sbin/rc-update ]; then INIT_SYS=openrc
 elif [ "$FAMILIA" = "gentoo" ]; then
   err "No detecte systemd ni OpenRC en Gentoo. No se puede configurar el inicio de sesion."
@@ -711,19 +712,19 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     GENTOO_SEATD="sys-auth/seatd[server,systemd]"
     GENTOO_DBUS="sys-apps/dbus[systemd]"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,systemd]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[systemd]"
+    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa,systemd]"
     GENTOO_WIREPLUMBER="media-video/wireplumber[systemd]"
   elif portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
     GENTOO_SEATD="sys-auth/seatd[server,elogind]"
     GENTOO_DBUS="sys-apps/dbus[elogind]"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa,elogind]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[elogind]"
+    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa,elogind]"
     GENTOO_WIREPLUMBER="media-video/wireplumber[elogind]"
   else
     GENTOO_SEATD="sys-auth/seatd[server]"
     GENTOO_DBUS="sys-apps/dbus"
     GENTOO_PIPEWIRE="media-video/pipewire[sound-server,pipewire-alsa]"
-    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire"
+    GENTOO_PIPEWIRE_FALLBACK="media-video/pipewire[-sound-server,-pipewire-alsa]"
     GENTOO_WIREPLUMBER="media-video/wireplumber"
     warn "No hay elogind instalado: seatd se instalara sin logind y tuigreet ira sin botones de power."
   fi
@@ -750,8 +751,9 @@ elif [ "$FAMILIA" = "gentoo" ]; then
   set +f
 
   # Si PulseAudio u otra configuracion local impide sound-server, se reintenta
-  # PipeWire sin ese flag. No se obliga a desinstalar PulseAudio automaticamente.
-  if ! portageq has_version / 'media-video/pipewire[sound-server]' >/dev/null 2>&1; then
+  # desactivando tambien pipewire-alsa: el ebuild exige sound-server para ese
+  # flag. No se obliga a desinstalar PulseAudio automaticamente.
+  if ! portageq has_version / 'media-video/pipewire[sound-server,pipewire-alsa]' >/dev/null 2>&1; then
     warn "No se pudo activar sound-server; se reintentara PipeWire sin ese flag"
     sudo emerge --ask=n --verbose --update --deep --newuse "$GENTOO_PIPEWIRE_FALLBACK" >/dev/null 2>&1 \
       || warn "No se pudo instalar PipeWire con la configuracion alternativa"

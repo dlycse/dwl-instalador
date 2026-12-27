@@ -68,7 +68,7 @@ Además deja listo:
 - **OpenRC:** crea `/etc/init.d/greetd`, habilita los servicios con `rc-update` y los administra con `rc-service`. También configura `dbus`, `seatd`, `chronyd` y el keymap en `/etc/conf.d/keymaps` (`keymap=...`). El servicio de `agetty` se llama `agetty.tty1`.
 - **systemd:** reutiliza las unidades de `greetd`, `seatd` y `dbus`, y guarda el keymap en `/etc/vconsole.conf`.
 - `seatd` se instala con el USE flag **`server`** y usa el grupo **`seat`**. Si `elogind` ya está instalado se utiliza para `loginctl`; si no, no se instala testing automáticamente y tuigreet queda sin botones de apagado/reinicio.
-- PipeWire intenta configurarse con **`sound-server`** y `pipewire-alsa`; si PulseAudio u otra configuración local lo impide, reintenta sin `sound-server`. WirePlumber se adapta a `elogind` o `systemd` según el init.
+- PipeWire intenta configurarse con **`sound-server`** y `pipewire-alsa`; si PulseAudio u otra configuración local lo impide, reintenta desactivando ambos flags (Portage no permite `pipewire-alsa` sin `sound-server`) y conserva el servidor de audio existente. WirePlumber se adapta a `elogind` o `systemd` según el init.
 - **GURU es opcional:** si ya está habilitado, se sincroniza. `lf` y `brightnessctl` solo se instalan cuando Portage los muestra visibles; suelen requerir keywords de testing. Si no lo están, se omiten con un aviso y `lf` tendrás que instalarlo aparte para `Super+R`.
 
 ### Artix y otras distros sin systemd
