@@ -44,3 +44,13 @@ jobs:
         run: |
           dash tests/distro-tests.sh
           bash tests/distro-tests.sh
+
+      - name: Native non-systemd init tests (no root)
+        run: |
+          dash tests/nonsystemd-tests.sh
+          bash tests/nonsystemd-tests.sh
+
+      - name: Slackware package helper tests (no root)
+        run: |
+          dash tests/slackware-tests.sh
+          bash tests/slackware-tests.sh

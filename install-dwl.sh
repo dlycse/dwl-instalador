@@ -1,11 +1,11 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.44 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo + Devuan)
+# install-dwl v1.0.45 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
 # ============================================================
 set +e
 
-VERSION="1.0.44"
-BUILD="revision: soporte Devuan (sysvinit, OpenRC y runit)"
+VERSION="1.0.45"
+BUILD="revision: init nativos de Artix, Alpine y Slackware"
 
 DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
 DWL_SKIP_NERD_FONTS=${DWL_SKIP_NERD_FONTS:-0}
@@ -14,11 +14,12 @@ usage(){
   cat <<'USO'
 Uso: ./install-dwl.sh [--without-firefox] [--without-nerd-fonts] [--help]
 
-Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
-También detecta derivadas comunes de esas familias; no es compatibilidad universal.
-Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
-Artix, Funtoo y los sistemas inmutables (ostree) no estan soportados;
-las derivadas incompatibles se explican antes de pedir sudo o instalar paquetes.
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo, Devuan,
+Artix, Alpine y Slackware. También detecta derivadas comunes; no es compatibilidad
+universal. Devuan admite sysvinit, OpenRC y runit. Artix usa OpenRC, runit, s6 o
+dinit; Alpine usa OpenRC; Slackware usa pkgtools y scripts rc.d. No se instala ni
+cambia el init activo. Funtoo y los sistemas inmutables (ostree) no estan soportados;
+las derivadas no enumeradas se explican antes de pedir sudo o instalar paquetes.
 MX Linux requiere systemd; con sysvinit se rechaza.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void), si instalar
 Firefox y Nerd Fonts, y gestor de sesion. Sin Nerd Fonts, la barra y la
@@ -41,6 +42,8 @@ Variables útiles (opcionales):
                           America/Bogota, sin kernel nuevo y conservar el gestor
                           de sesión actual); no omite los componentes opcionales
                           salvo que uses las opciones o variables anteriores.
+  DWL_SLACKWARE_PACKAGES= Rutas de .txz/.tgz locales para Slackware; se instalan
+                          con installpkg antes de comprobar las dependencias.
 USO
 }
 
@@ -79,6 +82,18 @@ DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
 DWL_OS_RELEASE=${DWL_OS_RELEASE:-/etc/os-release}
 DWL_SYSTEMD_DIR=${DWL_SYSTEMD_DIR:-/run/systemd/system}
 DWL_OSTREE_BOOTED=${DWL_OSTREE_BOOTED:-/run/ostree-booted}
+# Rutas del init nativo de Artix, Alpine y Slackware. Los prefijos son
+# exclusivamente para las pruebas con un root temporal; el instalador usa /etc,
+# /run, /var, /usr y /sbin de forma predeterminada.
+DWL_NATIVE_ETC=${DWL_NATIVE_ETC:-/etc}
+DWL_NATIVE_RUN=${DWL_NATIVE_RUN:-/run}
+DWL_NATIVE_VAR=${DWL_NATIVE_VAR:-/var}
+DWL_NATIVE_USR=${DWL_NATIVE_USR:-/usr}
+DWL_NATIVE_LOCAL=${DWL_NATIVE_LOCAL:-/usr/local}
+DWL_NATIVE_SBIN=${DWL_NATIVE_SBIN:-/sbin}
+DWL_NATIVE_LIB=${DWL_NATIVE_LIB:-/lib}
+DWL_NATIVE_LIB64=${DWL_NATIVE_LIB64:-/lib64}
+DWL_NATIVE_PROC=${DWL_NATIVE_PROC:-/proc}
 
 APT_LOCK="-o DPkg::Lock::Timeout=900"
 TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
@@ -184,8 +199,10 @@ dwl_detect_distro(){
     gentoo) FAMILIA=gentoo; DISTRO_DERIVADA=0 ;;
     devuan) FAMILIA=devuan; DISTRO_DERIVADA=0 ;;
     debian|ubuntu) FAMILIA=debian; DISTRO_DERIVADA=0 ;;
+    artix) FAMILIA=artix; DISTRO_DERIVADA=0 ;;
+    alpine) FAMILIA=alpine; DISTRO_DERIVADA=0 ;;
+    slackware) FAMILIA=slackware; DISTRO_DERIVADA=0 ;;
     funtoo) FAMILIA="funtoo"; DISTRO_DERIVADA=3 ;;
-    artix) FAMILIA=arch; DISTRO_DERIVADA=3 ;;
     manjaro|endeavouros|garuda|archcraft|cachyos|arcolinux|parabola)
       FAMILIA=arch; DISTRO_DERIVADA=1 ;;
     nobara) FAMILIA=fedora; DISTRO_DERIVADA=1 ;;
@@ -193,7 +210,12 @@ dwl_detect_distro(){
       FAMILIA=debian; DISTRO_DERIVADA=1 ;;
     *)
       case "$_dd_like" in
-        *artix*) FAMILIA=arch; DISTRO_DERIVADA=3 ;;
+        # No hay una lista de derivadas Artix/Alpine/Slackware validada.
+        # ID_LIKE sirve para explicar la familia, no para aceptar cualquier
+        # derivada como si sus paquetes y servicios fueran equivalentes.
+        *artix*) FAMILIA=artix ;;
+        *alpine*) FAMILIA=alpine ;;
+        *slackware*) FAMILIA=slackware ;;
         *funtoo*) FAMILIA=funtoo; DISTRO_DERIVADA=3 ;;
         *arch*) FAMILIA=arch ;;
         *void*) FAMILIA=void ;;
@@ -211,12 +233,11 @@ dwl_detect_distro(){
 dwl_check_distro_compatibility(){
   COMPAT_REASON=""
   if [ "$FAMILIA" = "unknown" ]; then
-    COMPAT_REASON="No reconozco la distribucion ${DISTRO_ID:-unknown}. No se instalarán paquetes; usa Void, Arch, Fedora, Debian/Ubuntu, Gentoo o Devuan."
+    COMPAT_REASON="No reconozco la distribucion ${DISTRO_ID:-unknown}. No se instalarán paquetes; usa Void, Arch, Fedora, Debian/Ubuntu, Gentoo, Devuan, Artix, Alpine o Slackware."
     return 1
   fi
   if [ "$FAMILIA" = "funtoo" ] || [ "${DISTRO_DERIVADA:-2}" = "3" ]; then
     case "${DISTRO_ID:-unknown} ${DISTRO_LIKE:-}" in
-      *artix*) COMPAT_REASON="Este instalador necesita systemd (Artix con OpenRC/runit no esta soportado). Artix no es compatible. No se instalarán paquetes. Usa Arch con systemd." ;;
       *funtoo*) COMPAT_REASON="Funtoo no esta soportado: el proyecto esta archivado. Usa Gentoo Linux. No se instalarán paquetes." ;;
       *) COMPAT_REASON="La derivada ${DISTRO_ID:-unknown} no está soportada. No se instalarán paquetes." ;;
     esac
@@ -241,9 +262,22 @@ dwl_check_distro_compatibility(){
       ;;
   esac
   case "$FAMILIA" in
-    arch)
+    arch|artix)
       if ! command -v pacman >/dev/null 2>&1; then
         COMPAT_REASON="Falta pacman en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+    alpine)
+      if ! command -v apk >/dev/null 2>&1; then
+        COMPAT_REASON="Falta apk en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+    slackware)
+      if ! command -v installpkg >/dev/null 2>&1 && [ ! -x /sbin/installpkg ] && \
+         ! command -v slackpkg >/dev/null 2>&1; then
+        COMPAT_REASON="Faltan las herramientas de paquetes de Slackware (installpkg/slackpkg). No se instalarán paquetes."
         return 1
       fi
       ;;
@@ -418,12 +452,137 @@ detect_devuan_init(){
   return 1
 }
 
+# Detectar el init de Artix, Alpine y Slackware sin confundirlo con los
+# paquetes de init instalados. Artix puede tener varios supervisores a la vez;
+# por eso se prioriza la identidad real de PID 1 y solo despues se miran las
+# marcas de runtime. s6 y dinit no se tratan como runit/OpenRC.
+detect_native_init(){
+  _dni_proc=${DWL_NATIVE_PROC:-/proc}
+  _dni_etc=${DWL_NATIVE_ETC:-/etc}
+  _dni_run=${DWL_NATIVE_RUN:-/run}
+  _dni_sbin=${DWL_NATIVE_SBIN:-/sbin}
+  _dni_comm="$(cat "$_dni_proc/1/comm" 2>/dev/null)"
+  _dni_cmd="$(cat "$_dni_proc/1/cmdline" 2>/dev/null | tr '\0' ' ')"
+  [ -n "$_dni_cmd" ] || _dni_cmd="$(ps -p 1 -o args= 2>/dev/null)"
+  _dni_argv0="$(printf '%s\n' "$_dni_cmd" | awk '{print $1; exit}')"
+  _dni_argv0=${_dni_argv0##*/}
+  _dni_target="$(readlink -f "$_dni_sbin/init" 2>/dev/null)"
+  _dni_target_name=${_dni_target##*/}
+
+  # Un PID 1 reconocible manda sobre cualquier directorio residual de otro init.
+  case "$_dni_comm" in
+    systemd|systemd-init) INIT_SYS=systemd; return 0 ;;
+    openrc-init|openrc) INIT_SYS=openrc; return 0 ;;
+    runsvdir|runit-init|runit) INIT_SYS=runit; return 0 ;;
+    s6-svscan|s6-linux-init|s6-init) INIT_SYS=s6; return 0 ;;
+    dinit|dinit-init) INIT_SYS=dinit; return 0 ;;
+  esac
+  case "$_dni_argv0" in
+    systemd|systemd-init) INIT_SYS=systemd; return 0 ;;
+    openrc-init|openrc) INIT_SYS=openrc; return 0 ;;
+    runsvdir|runit-init|runit) INIT_SYS=runit; return 0 ;;
+    s6-svscan|s6-linux-init|s6-init) INIT_SYS=s6; return 0 ;;
+    dinit|dinit-init) INIT_SYS=dinit; return 0 ;;
+  esac
+  # No se reetiqueta un PID 1 desconocido (python, un wrapper, etc.) a partir
+  # de directorios que pueden pertenecer a otro init.
+  case "$_dni_comm" in
+    ""|init|sysvinit) ;;
+    *) return 1 ;;
+  esac
+  case "$_dni_argv0" in
+    ""|init|sysvinit) ;;
+    *) return 1 ;;
+  esac
+
+  # El enlace de init solo es una senal auxiliar cuando PID 1 es generico o no
+  # hay datos. Un PID 1 desconocido ya fue rechazado arriba.
+  case "$_dni_target_name" in
+    systemd|systemd-init) INIT_SYS=systemd; return 0 ;;
+    openrc-init|openrc) INIT_SYS=openrc; return 0 ;;
+    runsvdir|runit-init|runit) INIT_SYS=runit; return 0 ;;
+    s6-svscan|s6-linux-init|s6-init) INIT_SYS=s6; return 0 ;;
+    dinit|dinit-init) INIT_SYS=dinit; return 0 ;;
+  esac
+
+  # systemd activo es un motivo de rechazo, no una señal para elegir OpenRC.
+  if [ -d "$DWL_SYSTEMD_DIR" ] || [ -d "$_dni_run/systemd/system" ]; then
+    INIT_SYS=systemd
+    return 0
+  fi
+  # En Slackware, un PID 1 generico junto a inittab y rc.d es una identidad
+  # positiva del propio init; no se confunde con runit instalado como extra.
+  if [ "$FAMILIA" = "slackware" ] && [ -d "$_dni_etc/rc.d" ] && [ -f "$_dni_etc/inittab" ]; then
+    case "$_dni_comm:$_dni_argv0" in
+      :|init:init|init:sysvinit|sysvinit:init|sysvinit:sysvinit)
+        INIT_SYS=slackware
+        return 0
+        ;;
+    esac
+  fi
+  if [ -d "$_dni_run/openrc" ] || [ -e "$_dni_run/openrc/init" ]; then
+    INIT_SYS=openrc
+    return 0
+  fi
+  if [ -d "$_dni_run/runit/service" ] || [ -d "$_dni_run/runit/supervise" ]; then
+    INIT_SYS=runit
+    return 0
+  fi
+  if [ -d "$_dni_run/s6" ] || [ -d "$_dni_run/s6-rc" ] || \
+     { [ -d "$_dni_run/service" ] && [ -d "$_dni_etc/s6/current" ]; }; then
+    INIT_SYS=s6
+    return 0
+  fi
+  if [ -d "$_dni_run/dinit" ] || [ -e "$_dni_run/dinit.pid" ]; then
+    INIT_SYS=dinit
+    return 0
+  fi
+
+  # Sin /proc, ps puede revelar el supervisor real. Se comparan nombres
+  # completos para no confundir un argumento como /tmp/runit-test con runit.
+  _dni_active="$(ps -eo comm= 2>/dev/null | awk '
+    $1 == "runsvdir" || $1 == "runit-init" { print "runit"; exit }
+    $1 == "openrc-init" || $1 == "openrc" { print "openrc"; exit }
+    $1 == "s6-svscan" || $1 == "s6-linux-init" { print "s6"; exit }
+    $1 == "dinit" || $1 == "dinit-init" { print "dinit"; exit }
+  ')"
+  if [ -n "$_dni_active" ]; then INIT_SYS="$_dni_active"; return 0; fi
+
+  # Sin datos de PID 1, Alpine solo ofrece OpenRC y Slackware solo ofrece sus
+  # scripts rc.d. En Artix no se adivina: hace falta una señal positiva.
+  if [ -z "${_dni_comm}${_dni_cmd}" ]; then
+    case "$FAMILIA" in
+      alpine)
+        if command -v rc-update >/dev/null 2>&1 && [ -d "$_dni_etc/init.d" ]; then
+          INIT_SYS=openrc
+          return 0
+        fi
+        ;;
+      slackware)
+        if [ -d "$_dni_etc/rc.d" ] && [ -f "$_dni_etc/inittab" ]; then
+          INIT_SYS=slackware
+          return 0
+        fi
+        ;;
+    esac
+  fi
+
+  return 1
+}
+
 # Detectar el init REAL para el bloque final de greetd. Void siempre usa
 # runit; Gentoo distingue OpenRC/systemd; Devuan distingue los tres init.
 if [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
 elif [ "$FAMILIA" = "devuan" ]; then
   detect_devuan_init || err "No se pudo identificar sysvinit, OpenRC o runit en Devuan. No se configurara el inicio de sesion."
   [ "$INIT_SYS" != "systemd" ] || err "Devuan se ejecuta con systemd, que no es compatible con este instalador."
+elif [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
+  detect_native_init || err "No se pudo identificar el init nativo de ${DISTRO_ID:-tu distro}. No se instalaran paquetes ni se cambiara el init."
+  [ "$INIT_SYS" != "systemd" ] || err "${DISTRO_ID:-Tu distro} se ejecuta con systemd; este instalador no cambia ese init."
+  case "$FAMILIA:$INIT_SYS" in
+    artix:openrc|artix:runit|artix:s6|artix:dinit|alpine:openrc|slackware:slackware) ;;
+    *) err "Init ${INIT_SYS:-desconocido} no compatible con ${DISTRO_ID:-tu distro}. No se instalaran paquetes." ;;
+  esac
 elif [ -d "$DWL_SYSTEMD_DIR" ]; then INIT_SYS=systemd
 elif command -v rc-update >/dev/null 2>&1 || [ -x /sbin/rc-update ] || [ -x /usr/sbin/rc-update ]; then INIT_SYS=openrc
 else
@@ -470,6 +629,7 @@ if [ "$IN_SESSION" -eq 0 ]; then
 fi
 [ "$ON_TTY1" -eq 1 ] && IN_SESSION=1
 DEFERRED=0
+GREETD_BOOT_ONLY=0
 DEV_UAN_DEFERRED_SERVICES=""
 DEV_UAN_DEFERRED_DISABLE=""
 
@@ -481,12 +641,44 @@ DEV_UAN_DEFERRED_DISABLE=""
 WLR_SERIE="0.20"
 WLR_MODO=""          # repo = viene de los repos de la distro; fuente = se compila
 WLR_REPO_VER=""
+WLR_PKG=""           # Nombre exacto del paquete seleccionado en el repositorio
 wlr_repo_check(){
   WLR_REPO_VER=""
+  WLR_PKG=""
   case "$FAMILIA" in
     debian|devuan) WLR_REPO_VER="$(apt-cache policy "libwlroots-$WLR_SERIE-dev" 2>/dev/null | awk '/Candidat|Candidate/{print $2; exit}')" ;;
     fedora) WLR_REPO_VER="$(dnf list --available wlroots-devel 2>/dev/null | awk '/^wlroots-devel\./{print $2; exit}')" ;;
-    arch)   WLR_REPO_VER="$(pacman -Si "wlroots$WLR_SERIE" 2>/dev/null | awk -F': ' '/^Versi/{print $2; exit}')" ;;
+    arch|artix) WLR_REPO_VER="$(pacman -Si "wlroots$WLR_SERIE" 2>/dev/null | awk -F': *' '{key=$1; gsub(/[[:space:]]/,"",key); if(tolower(key)=="version"){print $2; exit}}')" ;;
+    alpine)
+      # Alpine renombro los paquetes al introducir varias series: v3.24/edge
+      # usan wlroots0.20-dev; versiones anteriores usan wlroots-dev. En este
+      # ultimo caso comprobamos la version para no aceptar 0.19 como 0.20.
+      for _alpine_wlr_pkg in "wlroots$WLR_SERIE-dev" wlroots-dev; do
+        _alpine_wlr_ver="$(apk policy "$_alpine_wlr_pkg" 2>/dev/null | awk -F: -v series="$WLR_SERIE." '
+          {
+            v=$1
+            gsub(/[[:space:]]/, "", v)
+            if (v == "V") { v=$2; gsub(/[[:space:]]/, "", v) }
+            if (index(v, series) == 1) { print v; exit }
+          }
+        ')"
+        if [ -z "$_alpine_wlr_ver" ]; then
+          _alpine_wlr_ver="$(apk search -e -q -v "$_alpine_wlr_pkg" 2>/dev/null | awk -v pkg="$_alpine_wlr_pkg" -v series="$WLR_SERIE." '
+            index($0, pkg "-") == 1 {
+              v=substr($0, length(pkg)+2)
+              if (index(v, series) == 1) { print v; exit }
+            }
+          ')"
+        fi
+        case "$_alpine_wlr_ver" in
+          "$WLR_SERIE".*)
+            WLR_REPO_VER="$_alpine_wlr_ver"
+            WLR_PKG="$_alpine_wlr_pkg"
+            return 0
+            ;;
+        esac
+      done
+      ;;
     void)   WLR_REPO_VER="$(xbps-query -R "wlroots$WLR_SERIE-devel" -p pkgver 2>/dev/null | sed "s/^wlroots$WLR_SERIE-devel-//")" ;;
     # Portage usa SLOTs: gui-libs/wlroots:0.20 (no "wlroots0.20").
     gentoo) WLR_REPO_VER="$(portageq best_visible / "gui-libs/wlroots:$WLR_SERIE" 2>/dev/null | sed -e 's/:.*//' -e 's|.*/||' -e 's/^wlroots-//' -e 's/-r[0-9][0-9]*$//')" ;;
@@ -495,6 +687,7 @@ wlr_repo_check(){
     "$WLR_SERIE".*) return 0 ;;
   esac
   WLR_REPO_VER=""
+  WLR_PKG=""
   return 1
 }
 # Ultima 0.20.x publicada en el repositorio upstream (tags de wlroots).
@@ -579,6 +772,10 @@ if [ -n "$TZONE" ] && [ -f "/usr/share/zoneinfo/$TZONE" ]; then
     # Debian/Devuan guardan la zona en /etc/timezone y /etc/localtime.
     # El servicio chrony se habilita despues de instalar los paquetes.
     printf '%s\n' "$TZONE" | sudo tee /etc/timezone >/dev/null
+  elif [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
+    # Estos init no usan timedatectl. Solo guardamos la zona aqui; los servicios
+    # se habilitan y arrancan despues de instalar paquetes y evaluar la sesion.
+    printf '%s\n' "$TZONE" | sudo tee /etc/timezone >/dev/null
   elif [ "$INIT_SYS" = "openrc" ]; then
     # OpenRC lee /etc/localtime y /etc/timezone; timedatectl/systemctl no existen.
     printf '%s\n' "$TZONE" | sudo tee /etc/timezone >/dev/null
@@ -623,6 +820,1132 @@ greeter_repo_available(){
   apt_disponible tuigreet && return 0
   [ "$FAMILIA" = "devuan" ] || return 1
   apt_disponible greetd
+}
+
+# ---------- Init nativos: Artix, Alpine y Slackware ----------
+# Estas funciones no son los helpers devuan_*: Artix tiene sus propios
+# directorios y comandos para OpenRC, runit, s6 y dinit; Alpine usa OpenRC y
+# Slackware usa scripts executables en /etc/rc.d. Ninguna función instala un
+# init nuevo ni cambia /sbin/init.
+
+native_command(){
+  _nc_name=$1
+  command -v "$_nc_name" 2>/dev/null && return 0
+  for _nc_dir in "$DWL_NATIVE_LOCAL/bin" "$DWL_NATIVE_LOCAL/sbin" "$DWL_NATIVE_USR/bin" "$DWL_NATIVE_USR/sbin" "$DWL_NATIVE_USR/lib/elogind" "$DWL_NATIVE_USR/lib64/elogind" "$DWL_NATIVE_USR/libexec" "${DWL_NATIVE_LIB:-/lib}/elogind" "${DWL_NATIVE_LIB64:-/lib64}/elogind" "$DWL_NATIVE_SBIN" /usr/local/bin /usr/local/sbin /usr/lib/elogind /usr/lib64/elogind /usr/libexec /bin /usr/bin /usr/sbin /sbin; do
+    if [ -x "$_nc_dir/$_nc_name" ]; then
+      printf '%s\n' "$_nc_dir/$_nc_name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+native_runit_source_dir(){
+  _nrs_name=$1
+  if [ -d "$DWL_NATIVE_ETC/runit/sv/$_nrs_name" ]; then
+    printf '%s\n' "$DWL_NATIVE_ETC/runit/sv/$_nrs_name"
+  elif [ -d "$DWL_NATIVE_ETC/sv/$_nrs_name" ]; then
+    printf '%s\n' "$DWL_NATIVE_ETC/sv/$_nrs_name"
+  else
+    return 1
+  fi
+}
+
+# Artix seatd-runit/elogind-runit exponen el daemon como sv/logind. Reutiliza
+# ese alias en vez de crear una segunda entrada de supervicion para seatd.
+native_runit_boot_target(){
+  _nrbt_name=$1
+  _nrbt_source="$(native_runit_source_dir "$_nrbt_name" 2>/dev/null)" || return 1
+  case "$_nrbt_name" in
+    seatd|elogind)
+      _nrbt_alias="$(native_runit_source_dir logind 2>/dev/null)" || _nrbt_alias=""
+      if [ -n "$_nrbt_alias" ]; then
+        _nrbt_source_real="$(readlink -f "$_nrbt_source" 2>/dev/null)"
+        _nrbt_alias_real="$(readlink -f "$_nrbt_alias" 2>/dev/null)"
+        if [ -n "$_nrbt_source_real" ] && [ "$_nrbt_source_real" = "$_nrbt_alias_real" ]; then
+          printf '%s\n' logind
+          return 0
+        fi
+      fi
+      ;;
+  esac
+  printf '%s\n' "$_nrbt_name"
+}
+
+native_runit_active_dir(){
+  for _nra_dir in "$DWL_NATIVE_RUN/runit/service" "$DWL_NATIVE_VAR/service" "$DWL_NATIVE_ETC/service" /service; do
+    if [ -d "$_nra_dir" ] || [ -L "$_nra_dir" ]; then
+      printf '%s\n' "$_nra_dir"
+      return 0
+    fi
+  done
+  return 1
+}
+
+native_s6_native_exists(){
+  _nsn_name=$1
+  [ -f "$DWL_NATIVE_ETC/s6/sv/$_nsn_name/type" ] || \
+  [ -f "$DWL_NATIVE_ETC/s6/adminsv/$_nsn_name/type" ] || \
+  [ -f "$DWL_NATIVE_ETC/s6/sv/$_nsn_name-srv/type" ] || \
+  [ -f "$DWL_NATIVE_ETC/s6/adminsv/$_nsn_name-srv/type" ] || {
+    # Algunos paquetes Artix publican un bundle con otro nombre (por ejemplo,
+    # seatd-s6 entrega logind/contents.d/seatd-srv). No crear otro servicio.
+    for _nsn_dir in "$DWL_NATIVE_ETC/s6/sv/"* "$DWL_NATIVE_ETC/s6/adminsv/"*; do
+      [ -f "$_nsn_dir/type" ] || continue
+      [ "$(cat "$_nsn_dir/type" 2>/dev/null)" = "bundle" ] || continue
+      if [ -e "$_nsn_dir/contents.d/$_nsn_name" ] || \
+         [ -e "$_nsn_dir/contents.d/$_nsn_name-srv" ]; then
+        return 0
+      fi
+    done
+    return 1
+  }
+}
+
+# Nombre del bundle que debe habilitarse para un servicio. Si el paquete ya
+# tiene un bundle, se conserva su nombre; si solo hay NAME-srv/NAME-log se
+# crea el bundle NAME que la documentacion de Artix espera.
+native_s6_boot_target(){
+  _nsbt_name=$1
+  for _nsbt_dir in "$DWL_NATIVE_ETC/s6/sv/"* "$DWL_NATIVE_ETC/s6/adminsv/"*; do
+    [ -f "$_nsbt_dir/type" ] || continue
+    [ "$(cat "$_nsbt_dir/type" 2>/dev/null)" = "bundle" ] || continue
+    if [ -e "$_nsbt_dir/contents.d/$_nsbt_name" ] || \
+       [ -e "$_nsbt_dir/contents.d/$_nsbt_name-srv" ]; then
+      printf '%s\n' "${_nsbt_dir##*/}"
+      return 0
+    fi
+  done
+  if [ -f "$DWL_NATIVE_ETC/s6/sv/$_nsbt_name/type" ] || \
+     [ -f "$DWL_NATIVE_ETC/s6/adminsv/$_nsbt_name/type" ]; then
+    printf '%s\n' "$_nsbt_name"
+    return 0
+  fi
+  return 1
+}
+
+# Nombre del script rc.d real para un servicio logico. Slackware usa
+# rc.messagebus para D-Bus y rc.chrony para chrony en los paquetes que los
+# incluyen; ademas hay instalaciones locales con nombres alternativos.
+slackware_rc_name(){
+  _swrn_name=$1
+  case "$_swrn_name" in
+    dbus)
+      if [ -f "$DWL_NATIVE_ETC/rc.d/rc.messagebus" ]; then
+        printf '%s\n' messagebus
+      elif [ -f "$DWL_NATIVE_ETC/rc.d/rc.dbus" ]; then
+        printf '%s\n' dbus
+      else
+        printf '%s\n' messagebus
+      fi
+      ;;
+    chrony|chronyd)
+      if [ -f "$DWL_NATIVE_ETC/rc.d/rc.chrony" ]; then
+        printf '%s\n' chrony
+      elif [ -f "$DWL_NATIVE_ETC/rc.d/rc.chronyd" ]; then
+        printf '%s\n' chronyd
+      else
+        printf '%s\n' chrony
+      fi
+      ;;
+    *) printf '%s\n' "$_swrn_name" ;;
+  esac
+}
+
+# Comprueba si un script rc.d declara una accion. No asumimos que todos los
+# scripts Slackware implementan start/stop/status: algunos solo se ejecutan al
+# arrancar. Devolver fallo es preferible a informar un estado falso.
+slackware_rc_has_action(){
+  _swrha_file=$1
+  _swrha_action=$2
+  [ -f "$_swrha_file" ] || return 1
+  grep -Eq "(^|[[:space:];|])${_swrha_action}[[:space:]]*([)]|\\|)|^${_swrha_action}[[:space:]]*\\(\\)[[:space:]]*\\{" "$_swrha_file" 2>/dev/null
+}
+
+native_dinit_definition(){
+  _ndd_name=$1
+  for _ndd_dir in "$DWL_NATIVE_ETC/dinit.d" "$DWL_NATIVE_USR/lib/dinit.d" /usr/lib/dinit.d; do
+    if [ -f "$_ndd_dir/$_ndd_name" ]; then
+      printf '%s\n' "$_ndd_dir/$_ndd_name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# seatd-dinit y elogind-dinit declaran logind como bundle interno que depende
+# del daemon. Habilitar logind conserva esa relacion en lugar de crear una
+# activacion independiente del daemon.
+native_dinit_boot_target(){
+  _ndbt_name=$1
+  case "$_ndbt_name" in
+    seatd|elogind)
+      _ndbt_logind="$(native_dinit_definition logind 2>/dev/null)" || _ndbt_logind=""
+      if [ -n "$_ndbt_logind" ] && native_dinit_definition "$_ndbt_name" >/dev/null 2>&1 && \
+         grep -Eq "^[[:space:]]*depends-on[[:space:]]*=[[:space:]]*$_ndbt_name([[:space:]]|$)" "$_ndbt_logind" 2>/dev/null; then
+        printf '%s\n' logind
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s\n' "$_ndbt_name"
+}
+
+native_service_exists(){
+  _nse_name=$1
+  case "$INIT_SYS" in
+    openrc) [ -f "$DWL_NATIVE_ETC/init.d/$_nse_name" ] ;;
+    runit) native_runit_source_dir "$_nse_name" >/dev/null 2>&1 ;;
+    s6) native_s6_native_exists "$_nse_name" ;;
+    dinit) native_dinit_definition "$_nse_name" >/dev/null 2>&1 ;;
+    slackware)
+      if [ "$_nse_name" = "greetd" ]; then
+        # rc.greetd es un script de control heredado, no el arranque SBo en
+        # runlevel 4. Solo rc.4.greetd o un hook rc.4.local lo representan.
+        [ -f "$DWL_NATIVE_ETC/rc.d/rc.4.greetd" ] || \
+        { [ -f "$DWL_NATIVE_ETC/rc.d/rc.4.local" ] && \
+          grep -q 'greetd' "$DWL_NATIVE_ETC/rc.d/rc.4.local" 2>/dev/null; }
+        return
+      fi
+      _nse_rc="$(slackware_rc_name "$_nse_name")"
+      [ -f "$DWL_NATIVE_ETC/rc.d/rc.$_nse_rc" ] || {
+        case "$_nse_name" in
+          dbus) [ -f "$DWL_NATIVE_ETC/rc.d/rc.dbus" ] ;;
+          chrony|chronyd) [ -f "$DWL_NATIVE_ETC/rc.d/rc.chronyd" ] ;;
+          *) return 1 ;;
+        esac
+      }
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+native_s6_prepare(){
+  if command -v s6 >/dev/null 2>&1; then
+    sudo s6 repo sync
+  elif command -v s6-db-reload >/dev/null 2>&1; then
+    sudo s6-db-reload
+  else
+    return 1
+  fi
+}
+
+# Prepara un bundle para paquetes que solo traen NAME-srv/NAME-log. No se
+# sobrescribe una definicion nativa; adminsv es el area prevista por Artix.
+native_s6_ensure_bundle(){
+  _nseb_name=$1
+  # Reutiliza un bundle nativo, incluso si se llama logind para seatd.
+  native_s6_boot_target "$_nseb_name" >/dev/null 2>&1 && return 0
+  if [ -f "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name/type" ] || \
+     [ -f "$DWL_NATIVE_ETC/s6/sv/$_nseb_name/type" ]; then
+    return 0
+  fi
+  if [ ! -d "$DWL_NATIVE_ETC/s6/sv/$_nseb_name-srv" ] && \
+     [ ! -d "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name-srv" ]; then
+    return 0
+  fi
+  _nseb_src="$DWL_NATIVE_ETC/s6/sv/$_nseb_name-srv"
+  [ -d "$_nseb_src" ] || _nseb_src="$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name-srv"
+  sudo mkdir -p "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name/contents.d" || return 1
+  printf 'bundle\n' | sudo tee "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name/type" >/dev/null || return 1
+  sudo touch "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name/contents.d/$_nseb_name-srv" || return 1
+  if [ -d "$DWL_NATIVE_ETC/s6/sv/$_nseb_name-log" ] || [ -d "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name-log" ]; then
+    sudo touch "$DWL_NATIVE_ETC/s6/adminsv/$_nseb_name/contents.d/$_nseb_name-log" || return 1
+  fi
+}
+
+native_s6_enable_boot(){
+  _nseb_name=$1
+  native_s6_ensure_bundle "$_nseb_name" || return 1
+  _nseb_target="$(native_s6_boot_target "$_nseb_name" 2>/dev/null)" || _nseb_target="$_nseb_name"
+  native_s6_prepare || return 1
+  if command -v s6 >/dev/null 2>&1; then
+    sudo s6 set enable "$_nseb_target" || return 1
+    sudo s6 set commit
+  elif command -v s6-db-reload >/dev/null 2>&1; then
+    # Compatibilidad con las versiones anteriores de Artix que no tienen el
+    # frontend s6. No se usa s6-rc -u aqui: enable no debe arrancar en sesion.
+    sudo mkdir -p "$DWL_NATIVE_ETC/s6/adminsv/default/contents.d" || return 1
+    sudo touch "$DWL_NATIVE_ETC/s6/adminsv/default/contents.d/$_nseb_target" || return 1
+    sudo s6-db-reload
+  else
+    return 1
+  fi
+}
+
+native_s6_live_install(){
+  if command -v s6 >/dev/null 2>&1; then
+    sudo s6 live install
+  elif command -v s6-db-reload >/dev/null 2>&1; then
+    sudo s6-db-reload
+  else
+    return 1
+  fi
+}
+
+# En Artix /run/runit/service apunta al runlevel activo. Por eso, durante una
+# sesion no debemos enlazar default directamente: runsvdir podria arrancar el
+# servicio ya. rc.local se ejecuta antes de runsvchdir/runsvdir y es el hook
+# nativo para programar ese enlace para el proximo arranque.
+native_runit_hook_clear(){
+  _nrhc_name=$1
+  sudo rm -f "$DWL_NATIVE_ETC/runit/install-dwl-boot.d/$_nrhc_name"
+}
+
+native_runit_hook_register(){
+  _nrhr_local="$DWL_NATIVE_ETC/runit/rc.local"
+  _nrhr_dir="$DWL_NATIVE_ETC/runit/install-dwl-boot.d"
+  _nrhr_marker='# install-dwl: runit boot hooks'
+  if [ -f "$_nrhr_local" ] && grep -Fqx "$_nrhr_marker" "$_nrhr_local" 2>/dev/null; then
+    sudo chmod 755 "$_nrhr_local"
+    return
+  fi
+  # Un exit anterior impediria que el hook se ejecute; no lo sobrescribimos.
+  if [ -f "$_nrhr_local" ] && grep -Eq '^[[:space:]]*exit([[:space:]]|$)' "$_nrhr_local" 2>/dev/null; then
+    warn "rc.local de runit termina con exit antes del hook; revisalo manualmente"
+    return 1
+  fi
+  if [ ! -f "$_nrhr_local" ]; then
+    sudo mkdir -p "$DWL_NATIVE_ETC/runit" || return 1
+    printf '#!/bin/sh\n' | sudo tee "$_nrhr_local" >/dev/null || return 1
+  fi
+  {
+    printf '\n%s\n' "$_nrhr_marker"
+    printf 'if [ -d "%s" ]; then\n' "$_nrhr_dir"
+    printf '  for _dwl_install_dwl_hook in "%s"/*; do\n' "$_nrhr_dir"
+    printf '%s\n' '    [ -f "$_dwl_install_dwl_hook" ] && . "$_dwl_install_dwl_hook"'
+    printf '  done\n'
+    printf 'fi\n'
+  } | sudo tee -a "$_nrhr_local" >/dev/null || return 1
+  sudo chmod 755 "$_nrhr_local"
+}
+
+native_runit_hook_install(){
+  _nrhi_name=$1
+  _nrhi_action=$2
+  _nrhi_target="$(native_runit_boot_target "$_nrhi_name" 2>/dev/null)" || _nrhi_target="$_nrhi_name"
+  _nrhi_dir="$DWL_NATIVE_ETC/runit/install-dwl-boot.d"
+  _nrhi_file="$_nrhi_dir/$_nrhi_name"
+  sudo mkdir -p "$_nrhi_dir" || return 1
+  if [ "$_nrhi_action" = "enable" ]; then
+    _nrhi_src="$(native_runit_source_dir "$_nrhi_target")" || return 1
+    {
+      printf '# install-dwl: runit %s %s\n' "$_nrhi_action" "$_nrhi_name"
+      printf 'mkdir -p "%s"\n' "$DWL_NATIVE_ETC/runit/runsvdir/default"
+      printf 'ln -sfn "%s" "%s"\n' "$_nrhi_src" "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nrhi_target"
+    } | sudo tee "$_nrhi_file" >/dev/null || return 1
+  else
+    {
+      printf '# install-dwl: runit %s %s\n' "$_nrhi_action" "$_nrhi_name"
+      printf 'rm -f "%s"\n' "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nrhi_target"
+      if [ "$_nrhi_target" != "$_nrhi_name" ]; then
+        printf 'rm -f "%s"\n' "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nrhi_name"
+      fi
+    } | sudo tee "$_nrhi_file" >/dev/null || return 1
+  fi
+  native_runit_hook_register
+}
+
+native_runit_enable_boot(){
+  _nrb_name=$1
+  if [ "${IN_SESSION:-0}" -eq 1 ]; then
+    native_runit_hook_install "$_nrb_name" enable
+    return
+  fi
+  _nrb_target="$(native_runit_boot_target "$_nrb_name")" || return 1
+  _nrb_src="$(native_runit_source_dir "$_nrb_target")" || return 1
+  sudo mkdir -p "$DWL_NATIVE_ETC/runit/runsvdir/default" || return 1
+  sudo ln -sfn "$_nrb_src" "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nrb_target" || return 1
+  native_runit_hook_clear "$_nrb_name"
+}
+
+native_runit_enable_now(){
+  _nren_name=$1
+  _nren_target="$(native_runit_boot_target "$_nren_name")" || return 1
+  _nren_src="$(native_runit_source_dir "$_nren_target")" || return 1
+  sudo mkdir -p "$DWL_NATIVE_ETC/runit/runsvdir/default" || return 1
+  sudo ln -sfn "$_nren_src" "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nren_target" || return 1
+  _nren_active="$(native_runit_active_dir)" || return 1
+  sudo mkdir -p "$_nren_active" || return 1
+  sudo ln -sfn "$_nren_src" "$_nren_active/$_nren_target" || return 1
+  sudo rm -f "$_nren_src/down" "$_nren_active/$_nren_target/down" 2>/dev/null || true
+  native_runit_hook_clear "$_nren_name"
+}
+
+# rc.M de Slackware invoca explicitamente rc.messagebus y rc.elogind, pero no
+# todos los scripts rc.*. Para chrony, seatd o un alias local hacemos la llamada
+# en rc.local; el bit executables del script sigue siendo el interruptor de
+# habilitacion, igual que para los servicios nativos de rc.M.
+slackware_enable_rc_local(){
+  _swrel_name=$1
+  _swrel_rc="$(slackware_rc_name "$_swrel_name")"
+  _swrel_script="$DWL_NATIVE_ETC/rc.d/rc.$_swrel_rc"
+  _swrel_local="$DWL_NATIVE_ETC/rc.d/rc.local"
+  [ -f "$_swrel_script" ] || return 1
+  slackware_rc_has_action "$_swrel_script" start || return 1
+  if [ ! -f "$_swrel_local" ]; then
+    printf '#!/bin/sh\n# Startup local de Slackware.\n' | sudo tee "$_swrel_local" >/dev/null || return 1
+  fi
+  if ! sudo grep -Fq "$_swrel_script start" "$_swrel_local" 2>/dev/null; then
+    {
+      printf '\n# install-dwl: %s\n' "$_swrel_name"
+      printf 'if [ -x %s ]; then\n' "$_swrel_script"
+      printf '  %s start\n' "$_swrel_script"
+      printf 'fi\n# fin install-dwl: %s\n' "$_swrel_name"
+    } | sudo tee -a "$_swrel_local" >/dev/null || return 1
+  fi
+  sudo chmod 755 "$_swrel_local"
+}
+
+slackware_disable_rc_local(){
+  _swdr_name=$1
+  _swdr_local="$DWL_NATIVE_ETC/rc.d/rc.local"
+  _swdr_script="$DWL_NATIVE_ETC/rc.d/rc.$(slackware_rc_name "$_swdr_name")"
+  if [ -f "$_swdr_local" ]; then
+    _swdr_start="$(sudo grep -c "^# install-dwl: $_swdr_name\$" "$_swdr_local" 2>/dev/null)" || _swdr_start=0
+    _swdr_end="$(sudo grep -c "^# fin install-dwl: $_swdr_name\$" "$_swdr_local" 2>/dev/null)" || _swdr_end=0
+    if [ "$_swdr_start" -ne "$_swdr_end" ]; then
+      warn "Bloque install-dwl incompleto en rc.local para $_swdr_name; no se modifico"
+      return 1
+    fi
+    if [ "$_swdr_start" -gt 0 ]; then
+      sudo sed -i "/^# install-dwl: $_swdr_name\$/,/^# fin install-dwl: $_swdr_name\$/d" "$_swdr_local" || return 1
+    fi
+  fi
+  if [ -f "$_swdr_script" ]; then
+    sudo chmod -x "$_swdr_script" || return 1
+  fi
+  return 0
+}
+
+slackware_disable_greetd_boot(){
+  _swdg_local="$DWL_NATIVE_ETC/rc.d/rc.4.local"
+  _swdg_boot="$DWL_NATIVE_ETC/rc.d/rc.4.greetd"
+  [ -f "$_swdg_local" ] || return 0
+  # Solo retiramos una copia exacta del hook SBo. Si el administrador agrego
+  # otra activacion, conservamos el archivo y dejamos la decision en sus manos.
+  if [ -f "$_swdg_boot" ] && cmp -s "$_swdg_local" "$_swdg_boot"; then
+    sudo rm -f "$_swdg_local"
+    return
+  fi
+  warn "rc.4.local tiene una configuracion personalizada de greetd; no se modifico"
+  return 1
+}
+
+native_openrc_boot_exists(){
+  _noe_name=$1
+  for _noe_dir in "$DWL_NATIVE_ETC/runlevels/boot" "$DWL_NATIVE_ETC/runlevels/default"; do
+    if [ -e "$_noe_dir/$_noe_name" ] || [ -L "$_noe_dir/$_noe_name" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+native_init_enable_boot(){
+  _nieb_name=$1
+  case "$INIT_SYS" in
+    openrc)
+      native_openrc_boot_exists "$_nieb_name" && return 0
+      sudo rc-update add "$_nieb_name" default >/dev/null 2>&1
+      _nieb_rc=$?
+      [ "$_nieb_rc" -eq 0 ] && return 0
+      # rc-update puede devolver error si ya estaba habilitado.
+      sudo rc-update show default 2>/dev/null | grep -Eq "(^|[[:space:]])$_nieb_name([[:space:]]|$)"
+      ;;
+    runit) native_runit_enable_boot "$_nieb_name" ;;
+    s6) native_s6_enable_boot "$_nieb_name" ;;
+    dinit)
+      _nieb_target="$(native_dinit_boot_target "$_nieb_name")" || return 1
+      _nieb_src="$(native_dinit_definition "$_nieb_target")" || return 1
+      # En sesion activa no se usa dinitctl enable: esa orden tambien arranca.
+      sudo mkdir -p "$DWL_NATIVE_ETC/dinit.d/boot.d" || return 1
+      sudo ln -sfn "$_nieb_src" "$DWL_NATIVE_ETC/dinit.d/boot.d/$_nieb_target"
+      ;;
+    slackware)
+      # greetd no usa el script de control start: su mecanismo nativo es rc.4.greetd
+      # copiado a rc.4.local. seatd solo proporciona libseat, no un daemon
+      # que deba habilitarse junto a elogind.
+      if [ "$_nieb_name" = "greetd" ]; then
+        slackware_enable_greetd_boot
+        return
+      fi
+      if [ "$_nieb_name" = "seatd" ]; then
+        warn "seatd no se habilita como daemon en Slackware"
+        return 1
+      fi
+      _nieb_rc="$(slackware_rc_name "$_nieb_name")"
+      _nieb_script="$DWL_NATIVE_ETC/rc.d/rc.$_nieb_rc"
+      [ -f "$_nieb_script" ] || return 1
+      sudo chmod +x "$_nieb_script" || return 1
+      case "$_nieb_name" in
+        dbus)
+          # rc.M ya llama a rc.messagebus; rc.dbus es un alias local y necesita
+          # su propia llamada en rc.local.
+          [ "$_nieb_rc" = "messagebus" ] || slackware_enable_rc_local dbus
+          ;;
+        chrony|chronyd) slackware_enable_rc_local "$_nieb_name" ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+native_init_disable_boot(){
+  _nidb_name=$1
+  case "$INIT_SYS" in
+    openrc)
+      sudo rc-update del "$_nidb_name" boot >/dev/null 2>&1 || true
+      sudo rc-update del "$_nidb_name" default >/dev/null 2>&1 || true
+      ;;
+    runit)
+      if [ "${IN_SESSION:-0}" -eq 1 ]; then
+        native_runit_hook_install "$_nidb_name" disable
+      else
+        _nidb_target="$(native_runit_boot_target "$_nidb_name" 2>/dev/null)" || _nidb_target="$_nidb_name"
+        sudo rm -f "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nidb_target" || return 1
+        if [ "$_nidb_target" != "$_nidb_name" ]; then
+          sudo rm -f "$DWL_NATIVE_ETC/runit/runsvdir/default/$_nidb_name" || return 1
+        fi
+        native_runit_hook_clear "$_nidb_name" || return 1
+      fi
+      ;;
+    s6)
+      _nidb_target="$(native_s6_boot_target "$_nidb_name" 2>/dev/null)" || _nidb_target="$_nidb_name"
+      if command -v s6 >/dev/null 2>&1; then
+        sudo s6 set disable "$_nidb_target" >/dev/null 2>&1 || true
+        sudo s6 set commit >/dev/null 2>&1 || true
+      elif command -v s6-db-reload >/dev/null 2>&1; then
+        sudo rm -f "$DWL_NATIVE_ETC/s6/adminsv/default/contents.d/$_nidb_target"
+        sudo s6-db-reload >/dev/null 2>&1 || true
+      fi
+      ;;
+    dinit)
+      _nidb_target="$(native_dinit_boot_target "$_nidb_name" 2>/dev/null)" || _nidb_target="$_nidb_name"
+      sudo rm -f "$DWL_NATIVE_ETC/dinit.d/boot.d/$_nidb_target"
+      ;;
+    slackware)
+      case "$_nidb_name" in
+        greetd) slackware_disable_greetd_boot ;;
+        seatd)
+          warn "seatd no se habilita como daemon en Slackware"
+          return 1
+          ;;
+        *)
+          slackware_disable_rc_local "$_nidb_name" || return 1
+          ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+slackware_reject_live_service(){
+  case "$1" in
+    seatd)
+      warn "seatd no se inicia como daemon en Slackware; proporciona libseat"
+      return 1
+      ;;
+    greetd)
+      warn "greetd se activa al entrar en runlevel 4; no se ejecuta el script de control"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+native_init_start(){
+  _nis_name=$1
+  case "$INIT_SYS" in
+    openrc) sudo rc-service "$_nis_name" start ;;
+    runit)
+      _nis_target="$(native_runit_boot_target "$_nis_name")" || return 1
+      _nis_src="$(native_runit_source_dir "$_nis_target")" || return 1
+      _nis_active="$(native_runit_active_dir)" || return 1
+      # La activacion en vivo es una operacion aparte de enable_boot. Si el
+      # runlevel activo no es default, enlazamos aqui solo el directorio activo.
+      sudo mkdir -p "$_nis_active" || return 1
+      sudo ln -sfn "$_nis_src" "$_nis_active/$_nis_target" || return 1
+      sudo rm -f "$_nis_src/down" "$_nis_active/$_nis_target/down" 2>/dev/null || true
+      sudo sv start "$_nis_active/$_nis_target"
+      ;;
+    s6)
+      _nis_target="$(native_s6_boot_target "$_nis_name" 2>/dev/null)" || _nis_target="$_nis_name"
+      if ! sudo s6 live start "$_nis_target"; then
+        if [ -d "$DWL_NATIVE_ETC/s6/sv/$_nis_name-srv" ] || [ -d "$DWL_NATIVE_ETC/s6/adminsv/$_nis_name-srv" ]; then
+          sudo s6 process start "$_nis_name-srv"
+        else
+          return 1
+        fi
+      fi
+      ;;
+    dinit)
+      _nis_target="$(native_dinit_boot_target "$_nis_name")" || return 1
+      sudo dinitctl start "$_nis_target"
+      ;;
+    slackware)
+      slackware_reject_live_service "$_nis_name" || return 1
+      _nis_rc="$(slackware_rc_name "$_nis_name")"
+      _nis_script="$DWL_NATIVE_ETC/rc.d/rc.$_nis_rc"
+      slackware_rc_has_action "$_nis_script" start || return 1
+      sudo "$_nis_script" start
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+native_init_stop(){
+  _nist_name=$1
+  case "$INIT_SYS" in
+    openrc) sudo rc-service "$_nist_name" stop ;;
+    runit)
+      _nist_target="$(native_runit_boot_target "$_nist_name")" || return 1
+      _nist_active="$(native_runit_active_dir)" || return 1
+      sudo sv down "$_nist_active/$_nist_target"
+      ;;
+    s6)
+      _nist_target="$(native_s6_boot_target "$_nist_name" 2>/dev/null)" || _nist_target="$_nist_name"
+      if ! sudo s6 live stop "$_nist_target"; then
+        if [ -d "$DWL_NATIVE_ETC/s6/sv/$_nist_name-srv" ] || [ -d "$DWL_NATIVE_ETC/s6/adminsv/$_nist_name-srv" ]; then
+          sudo s6 process stop "$_nist_name-srv"
+        else
+          return 1
+        fi
+      fi
+      ;;
+    dinit)
+      _nist_target="$(native_dinit_boot_target "$_nist_name")" || return 1
+      sudo dinitctl stop "$_nist_target"
+      ;;
+    slackware)
+      slackware_reject_live_service "$_nist_name" || return 1
+      _nist_rc="$(slackware_rc_name "$_nist_name")"
+      _nist_script="$DWL_NATIVE_ETC/rc.d/rc.$_nist_rc"
+      slackware_rc_has_action "$_nist_script" stop || return 1
+      sudo "$_nist_script" stop
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+native_init_restart(){
+  _nir_name=$1
+  case "$INIT_SYS" in
+    openrc) sudo rc-service "$_nir_name" restart ;;
+    runit)
+      _nir_target="$(native_runit_boot_target "$_nir_name")" || return 1
+      _nir_active="$(native_runit_active_dir)" || return 1
+      sudo sv restart "$_nir_active/$_nir_target" || native_init_start "$_nir_name"
+      ;;
+    s6)
+      _nir_target="$(native_s6_boot_target "$_nir_name" 2>/dev/null)" || _nir_target="$_nir_name"
+      if ! sudo s6 live restart "$_nir_target" 2>/dev/null; then
+        native_init_stop "$_nir_name" >/dev/null 2>&1 || true
+        native_init_start "$_nir_name"
+      fi
+      ;;
+    dinit)
+      _nir_target="$(native_dinit_boot_target "$_nir_name")" || return 1
+      sudo dinitctl restart "$_nir_target"
+      ;;
+    slackware)
+      slackware_reject_live_service "$_nir_name" || return 1
+      _nir_rc="$(slackware_rc_name "$_nir_name")"
+      _nir_script="$DWL_NATIVE_ETC/rc.d/rc.$_nir_rc"
+      slackware_rc_has_action "$_nir_script" restart || return 1
+      sudo "$_nir_script" restart
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+native_init_status(){
+  _nistat_name=$1
+  case "$INIT_SYS" in
+    openrc) sudo rc-service "$_nistat_name" status ;;
+    runit)
+      _nistat_target="$(native_runit_boot_target "$_nistat_name")" || return 1
+      _nistat_active="$(native_runit_active_dir)" || return 1
+      _nistat_out="$(sudo sv status "$_nistat_active/$_nistat_target" 2>&1)"
+      _nistat_rc=$?
+      printf '%s\n' "$_nistat_out"
+      [ "$_nistat_rc" -eq 0 ] && ! printf '%s\n' "$_nistat_out" | grep -Eq '(^|[[:space:]])down(:|[[:space:]])'
+      ;;
+    s6)
+      _nistat_target="$(native_s6_boot_target "$_nistat_name" 2>/dev/null)" || _nistat_target="$_nistat_name"
+      if [ -d "$DWL_NATIVE_ETC/s6/sv/$_nistat_name-srv" ] || [ -d "$DWL_NATIVE_ETC/s6/adminsv/$_nistat_name-srv" ]; then
+        sudo s6 process status "$_nistat_name-srv"
+      else
+        sudo s6 live status "$_nistat_target" 2>/dev/null || sudo s6 process status "$_nistat_target"
+      fi
+      ;;
+    dinit)
+      _nistat_target="$(native_dinit_boot_target "$_nistat_name")" || return 1
+      sudo dinitctl is-started "$_nistat_target"
+      ;;
+    slackware)
+      slackware_reject_live_service "$_nistat_name" || return 1
+      _nistat_rc="$(slackware_rc_name "$_nistat_name")"
+      _nistat_script="$DWL_NATIVE_ETC/rc.d/rc.$_nistat_rc"
+      slackware_rc_has_action "$_nistat_script" status || return 1
+      sudo "$_nistat_script" status
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+native_init_disable_now(){
+  _nidn_name=$1
+  case "$INIT_SYS" in
+    openrc) native_init_stop "$_nidn_name" >/dev/null 2>&1 || true ;;
+    runit)
+      _nidn_target="$(native_runit_boot_target "$_nidn_name" 2>/dev/null)" || _nidn_target="$_nidn_name"
+      _nidn_active="$(native_runit_active_dir)" || return 0
+      sudo sv down "$_nidn_active/$_nidn_target" >/dev/null 2>&1 || true
+      sudo rm -f "$_nidn_active/$_nidn_target"
+      ;;
+    s6) native_init_stop "$_nidn_name" >/dev/null 2>&1 || true ;;
+    dinit) native_init_stop "$_nidn_name" >/dev/null 2>&1 || true ;;
+    slackware) native_init_stop "$_nidn_name" >/dev/null 2>&1 || true ;;
+  esac
+}
+
+native_choose_chrony_service(){
+  _ncms_chrony=0
+  _ncms_chronyd=0
+  native_service_exists chrony >/dev/null 2>&1 && _ncms_chrony=1
+  native_service_exists chronyd >/dev/null 2>&1 && _ncms_chronyd=1
+  if [ "$_ncms_chrony" -eq 1 ] && [ "$_ncms_chronyd" -eq 1 ]; then
+    # Si uno ya esta activo, conservamos ese nombre; si ambos estan activos,
+    # preferimos el nombre habitual sin crear una segunda definicion.
+    if native_init_status chronyd >/dev/null 2>&1 && ! native_init_status chrony >/dev/null 2>&1; then
+      printf '%s\n' chronyd
+    else
+      printf '%s\n' chrony
+    fi
+  elif [ "$_ncms_chronyd" -eq 1 ]; then
+    printf '%s\n' chronyd
+  else
+    printf '%s\n' chrony
+  fi
+}
+
+# Elige un solo gestor de sesiones para no activar seatd y elogind a la vez.
+# Si ambos ya existen, se conserva el que este activo; si ninguno lo esta, se
+# prefiere seatd. Los paquetes ya instalados no se desinstalan aqui.
+native_choose_session_manager(){
+  # El SlackBuild oficial de Slackware compila seatd con
+  # -Dlibseat-logind=elogind. Aqui seatd es una biblioteca/dependencia, no un
+  # gestor alternativo que debamos activar junto a elogind.
+  if [ "${FAMILIA:-}" = "slackware" ]; then
+    printf '%s\n' elogind
+    return 0
+  fi
+  _nscm_seat=0
+  _nscm_elog=0
+  native_command seatd >/dev/null 2>&1 && _nscm_seat=1
+  native_command elogind >/dev/null 2>&1 && _nscm_elog=1
+  native_service_exists seatd >/dev/null 2>&1 && _nscm_seat=1
+  native_service_exists elogind >/dev/null 2>&1 && _nscm_elog=1
+  if [ "$_nscm_seat" -eq 1 ] && [ "$_nscm_elog" -eq 0 ]; then
+    printf '%s\n' seatd
+  elif [ "$_nscm_elog" -eq 1 ] && [ "$_nscm_seat" -eq 0 ]; then
+    printf '%s\n' elogind
+  elif [ "$_nscm_seat" -eq 1 ] && [ "$_nscm_elog" -eq 1 ]; then
+    if command -v pgrep >/dev/null 2>&1 && pgrep -x elogind >/dev/null 2>&1; then
+      printf '%s\n' elogind
+    elif command -v pgrep >/dev/null 2>&1 && pgrep -x seatd >/dev/null 2>&1; then
+      printf '%s\n' seatd
+    elif native_init_status elogind >/dev/null 2>&1; then
+      printf '%s\n' elogind
+    elif native_init_status seatd >/dev/null 2>&1; then
+      printf '%s\n' seatd
+    else
+      printf '%s\n' seatd
+    fi
+  else
+    printf '%s\n' seatd
+  fi
+}
+
+# Creamos definicion solamente cuando el paquete no traiga una nativa. Así no
+# se pisa un servicio Artix/Alpine/Slackware que ya exista.
+native_write_openrc_service(){
+  _nwo_name=$1; _nwo_bin=$2; _nwo_args=$3
+  [ -f "$DWL_NATIVE_ETC/init.d/$_nwo_name" ] && return 0
+  sudo mkdir -p "$DWL_NATIVE_ETC/init.d" "$DWL_NATIVE_VAR/log" || return 1
+  sudo tee "$DWL_NATIVE_ETC/init.d/$_nwo_name" >/dev/null <<EOF
+#!/sbin/openrc-run
+description="$_nwo_name service"
+supervisor=supervise-daemon
+command="$_nwo_bin"
+command_args_foreground="$_nwo_args"
+pidfile="$DWL_NATIVE_RUN/$_nwo_name.pid"
+output_log="$DWL_NATIVE_VAR/log/$_nwo_name.out.log"
+error_log="$DWL_NATIVE_VAR/log/$_nwo_name.err.log"
+EOF
+  sudo chmod 755 "$DWL_NATIVE_ETC/init.d/$_nwo_name" || return 1
+  if [ "$_nwo_name" = "greetd" ]; then
+    printf '%s\n' 'depend() {' '  after dbus elogind seatd' '}' | sudo tee -a "$DWL_NATIVE_ETC/init.d/$_nwo_name" >/dev/null || return 1
+  fi
+}
+
+native_write_runit_service(){
+  _nwr_name=$1; _nwr_bin=$2; _nwr_args=$3
+  native_runit_source_dir "$_nwr_name" >/dev/null 2>&1 && return 0
+  _nwr_dir="$DWL_NATIVE_ETC/runit/sv/$_nwr_name"
+  sudo mkdir -p "$_nwr_dir" || return 1
+  sudo tee "$_nwr_dir/run" >/dev/null <<EOF
+#!/bin/sh
+exec $_nwr_bin $_nwr_args
+EOF
+  sudo chmod 755 "$_nwr_dir/run" || return 1
+}
+
+native_write_s6_service(){
+  _nws_name=$1; _nws_bin=$2; _nws_args=$3
+  native_s6_native_exists "$_nws_name" && return 0
+  _nws_dir="$DWL_NATIVE_ETC/s6/adminsv/$_nws_name"
+  sudo mkdir -p "$_nws_dir" "$DWL_NATIVE_ETC/s6/adminsv/default/contents.d" || return 1
+  printf 'longrun\n' | sudo tee "$_nws_dir/type" >/dev/null || return 1
+  sudo tee "$_nws_dir/run" >/dev/null <<EOF
+#!/bin/sh
+exec $_nws_bin $_nws_args
+EOF
+  sudo chmod 755 "$_nws_dir/run" || return 1
+}
+
+native_write_dinit_service(){
+  _nwd_name=$1; _nwd_bin=$2; _nwd_args=$3
+  native_dinit_definition "$_nwd_name" >/dev/null 2>&1 && return 0
+  sudo mkdir -p "$DWL_NATIVE_ETC/dinit.d" "$DWL_NATIVE_VAR/log/dinit" || return 1
+  sudo tee "$DWL_NATIVE_ETC/dinit.d/$_nwd_name" >/dev/null <<EOF
+type = process
+command = $_nwd_bin $_nwd_args
+restart = true
+logfile = $DWL_NATIVE_VAR/log/dinit/$_nwd_name.log
+EOF
+}
+
+native_write_slackware_service(){
+  _nwsw_name=$1; _nwsw_bin=$2; _nwsw_args=$3
+  if [ "$_nwsw_name" = "seatd" ]; then
+    warn "seatd es solo el proveedor de libseat en Slackware; no se crea un daemon"
+    return 1
+  fi
+  if [ "$_nwsw_name" = "greetd" ]; then
+    # El arranque SBo usa un script foreground, no el script de control
+    # start/stop que se genera para los demas servicios rc.d.
+    slackware_write_greetd_boot
+    return
+  fi
+  _nwsw_rc="$(slackware_rc_name "$_nwsw_name")"
+  [ -f "$DWL_NATIVE_ETC/rc.d/rc.$_nwsw_rc" ] && return 0
+  sudo mkdir -p "$DWL_NATIVE_ETC/rc.d" "$DWL_NATIVE_VAR/log" || return 1
+  sudo tee "$DWL_NATIVE_ETC/rc.d/rc.$_nwsw_rc" >/dev/null <<EOF
+#!/bin/sh
+# Servicio local creado por install-dwl; usa el modelo rc.d de Slackware.
+PIDFILE=$DWL_NATIVE_RUN/$_nwsw_name.pid
+case "\${1:-}" in
+  start)
+    if [ -f "\$PIDFILE" ] && kill -0 "\$(cat "\$PIDFILE")" 2>/dev/null; then
+      exit 0
+    fi
+    rm -f "\$PIDFILE"
+    $_nwsw_bin $_nwsw_args >>$DWL_NATIVE_VAR/log/$_nwsw_name.log 2>&1 &
+    echo \$! > "\$PIDFILE"
+    ;;
+  stop)
+    if [ -f "\$PIDFILE" ]; then
+      kill "\$(cat "\$PIDFILE")" 2>/dev/null || true
+      rm -f "\$PIDFILE"
+    fi
+    ;;
+  restart)
+    \$0 stop
+    \$0 start
+    ;;
+  status)
+    if [ -f "\$PIDFILE" ] && kill -0 "\$(cat "\$PIDFILE")" 2>/dev/null; then
+      echo "$_nwsw_name running"
+      exit 0
+    fi
+    echo "$_nwsw_name stopped"
+    exit 3
+    ;;
+  *) echo "Uso: \$0 {start|stop|restart|status}" >&2; exit 2 ;;
+esac
+EOF
+  sudo chmod 755 "$DWL_NATIVE_ETC/rc.d/rc.$_nwsw_rc" || return 1
+}
+
+native_ensure_service(){
+  _nes_name=$1
+  if [ "$INIT_SYS" = "slackware" ] && [ "$_nes_name" = "seatd" ]; then
+    warn "seatd es solo el proveedor de libseat en Slackware; no se crea ni se activa"
+    return 1
+  fi
+  if [ "$INIT_SYS" = "slackware" ] && [ "$_nes_name" = "greetd" ]; then
+    # rc.4.greetd (o un rc.4.local ya preparado) es la definicion nativa.
+    # Un rc.greetd antiguo se conserva, pero no se utiliza para el arranque.
+    if [ -f "$DWL_NATIVE_ETC/rc.d/rc.4.greetd" ] || \
+       { [ -f "$DWL_NATIVE_ETC/rc.d/rc.4.local" ] && \
+         grep -q 'greetd' "$DWL_NATIVE_ETC/rc.d/rc.4.local" 2>/dev/null; }; then
+      return 0
+    fi
+  elif native_service_exists "$_nes_name"; then
+    return 0
+  fi
+  _nes_args=""
+  case "$_nes_name" in
+    dbus)
+      _nes_bin="$(native_command dbus-daemon 2>/dev/null)" || _nes_bin="$(native_command dbus 2>/dev/null)" || return 1
+      _nes_args="--system --nofork"
+      ;;
+    seatd)
+      _nes_bin="$(native_command seatd 2>/dev/null)" || return 1
+      ;;
+    elogind)
+      _nes_bin="$(native_command elogind 2>/dev/null)" || return 1
+      ;;
+    chrony|chronyd)
+      _nes_bin="$(native_command chronyd 2>/dev/null)" || _nes_bin="$(native_command chrony 2>/dev/null)" || return 1
+      _nes_args="-n"
+      ;;
+    greetd)
+      _nes_bin=${GREETD_BIN:-}
+      [ -n "$_nes_bin" ] || _nes_bin="$(native_command greetd 2>/dev/null)" || return 1
+      _nes_args="-c $DWL_NATIVE_ETC/greetd/config.toml"
+      ;;
+    *) return 1 ;;
+  esac
+  case "$INIT_SYS" in
+    openrc) native_write_openrc_service "$_nes_name" "$_nes_bin" "$_nes_args" ;;
+    runit) native_write_runit_service "$_nes_name" "$_nes_bin" "$_nes_args" ;;
+    s6) native_write_s6_service "$_nes_name" "$_nes_bin" "$_nes_args" ;;
+    dinit) native_write_dinit_service "$_nes_name" "$_nes_bin" "$_nes_args" ;;
+    slackware) native_write_slackware_service "$_nes_name" "$_nes_bin" "$_nes_args" ;;
+    *) return 1 ;;
+  esac
+}
+
+NATIVE_DEFERRED_SERVICES=""
+native_defer_service(){
+  case " $NATIVE_DEFERRED_SERVICES " in
+    *" $1 "*) ;;
+    *) NATIVE_DEFERRED_SERVICES="${NATIVE_DEFERRED_SERVICES:+$NATIVE_DEFERRED_SERVICES }$1" ;;
+  esac
+}
+
+# Helper manual para los casos diferidos. No se ejecuta automaticamente durante
+# una sesion abierta; sobre todo evita arrancar greetd sobre la sesion actual.
+native_write_enable_helper(){
+  if [ "$INIT_SYS" = "slackware" ]; then
+    warn "En Slackware greetd se activa al entrar en runlevel 4; no se genera un helper en vivo"
+    return 1
+  fi
+  _nweh_src="$(native_runit_source_dir greetd 2>/dev/null || true)"
+  _nweh_active="$(native_runit_active_dir 2>/dev/null || true)"
+  {
+    printf '%s\n' '#!/bin/sh' 'set -e' '# Activacion manual de greetd para install-dwl.'
+    case "$INIT_SYS" in
+      openrc)
+        printf '%s\n' 'rc-update add greetd default' 'rc-service greetd restart || rc-service greetd start'
+        ;;
+      runit)
+        [ -n "$_nweh_active" ] || return 1
+        printf 'ln -sfn %s %s\n' "$_nweh_src" "$DWL_NATIVE_ETC/runit/runsvdir/default/greetd"
+        printf 'ln -sfn %s %s\n' "$_nweh_src" "$_nweh_active/greetd"
+        printf 'sv start %s || { sleep 1; sv start %s; }\n' "$_nweh_active/greetd" "$_nweh_active/greetd"
+        ;;
+      s6)
+        _nweh_s6target="$(native_s6_boot_target greetd 2>/dev/null)" || _nweh_s6target="greetd"
+        printf '%s\n' 's6 repo sync' "s6 set enable $_nweh_s6target" 's6 set commit' 's6 live install' "s6 live start $_nweh_s6target"
+        ;;
+      dinit)
+        _nweh_dsrc="$DWL_NATIVE_ETC/dinit.d/greetd"
+        [ -f "$_nweh_dsrc" ] || _nweh_dsrc="$DWL_NATIVE_USR/lib/dinit.d/greetd"
+        printf 'mkdir -p %s\n' "$DWL_NATIVE_ETC/dinit.d/boot.d"
+        printf 'ln -sfn %s %s\n' "$_nweh_dsrc" "$DWL_NATIVE_ETC/dinit.d/boot.d/greetd"
+        printf '%s\n' 'dinitctl start greetd || dinitctl restart greetd'
+        ;;
+      *) return 1 ;;
+    esac
+  } | sudo tee "$DWL_NATIVE_LOCAL/sbin/dwl-enable-greetd" >/dev/null || return 1
+  sudo chmod 755 "$DWL_NATIVE_LOCAL/sbin/dwl-enable-greetd"
+}
+
+# El paquete greetd de SlackBuilds instala rc.4.greetd, que hace exec del
+# demonio en primer plano. Lo conservamos como definicion nativa y solo creamos
+# una copia si el paquete local no la incluye.
+slackware_write_greetd_boot(){
+  _sgw_boot="$DWL_NATIVE_ETC/rc.d/rc.4.greetd"
+  [ -f "$_sgw_boot" ] && return 0
+  _sgw_bin=${GREETD_BIN:-}
+  [ -n "$_sgw_bin" ] || _sgw_bin="$(native_command greetd 2>/dev/null)" || return 1
+  sudo mkdir -p "$DWL_NATIVE_ETC/rc.d" || return 1
+  printf '#!/bin/sh\n# Startup foreground de greetd para Slackware.\nexec %s -c %s/greetd/config.toml\n' \
+    "$_sgw_bin" "$DWL_NATIVE_ETC" | sudo tee "$_sgw_boot" >/dev/null || return 1
+  sudo chmod 755 "$_sgw_boot"
+}
+
+slackware_enable_greetd_boot(){
+  _scg_rc4="$DWL_NATIVE_ETC/rc.d/rc.4"
+  _scg_local="$DWL_NATIVE_ETC/rc.d/rc.4.local"
+  _scg_boot="$DWL_NATIVE_ETC/rc.d/rc.4.greetd"
+  [ -f "$_scg_rc4" ] || {
+    warn "Falta $_scg_rc4; no se puede programar greetd en el runlevel 4"
+    return 1
+  }
+  # rc.4 oficial executa rc.4.local en lugar de los gestores graficos. No se
+  # anade una llamada al final de rc.4: quedaria detras de sus exec.
+  if ! grep -q 'rc\.4\.local' "$_scg_rc4" 2>/dev/null; then
+    warn "rc.4 no invoca rc.4.local; conservamos el archivo y solicitamos revision manual"
+    return 1
+  fi
+  if [ -f "$_scg_local" ]; then
+    # rc.4.local es un hook personalizado: no lo sustituimos por otro DM.
+    if ! grep -q 'greetd' "$_scg_local" 2>/dev/null; then
+      warn "rc.4.local contiene otro gestor; no se sobrescribio"
+      return 1
+    fi
+    if grep -Eq 'rc\.greetd[[:space:]]+start' "$_scg_local" 2>/dev/null; then
+      warn "rc.4.local conserva una activacion antigua de rc.greetd; revisala manualmente"
+      return 1
+    fi
+  else
+    # SBo: rc.4.greetd hace exec de greetd y se instala como rc.4.local.
+    slackware_write_greetd_boot || {
+      warn "No se pudo preparar rc.4.greetd"
+      return 1
+    }
+    sudo cp "$_scg_boot" "$_scg_local" || return 1
+  fi
+  sudo chmod 755 "$_scg_local" || return 1
+  # Runlevel 4 es el equivalente nativo al target graphical de systemd. Si ya
+  # era 4 se conserva; no se tocan las entradas de agetty de otras consolas.
+  if [ ! -f "$DWL_NATIVE_ETC/inittab" ]; then
+    warn "Falta /etc/inittab; no se pudo seleccionar el runlevel 4"
+    return 1
+  fi
+  if grep -q '^id:3:initdefault:' "$DWL_NATIVE_ETC/inittab" 2>/dev/null; then
+    sudo sed -i 's|^id:3:initdefault:|id:4:initdefault:|' "$DWL_NATIVE_ETC/inittab" || return 1
+  elif grep -q '^id:4:initdefault:' "$DWL_NATIVE_ETC/inittab" 2>/dev/null; then
+    :
+  else
+    warn "No se reconocio el runlevel predeterminado de Slackware; revisa /etc/inittab"
+    return 1
+  fi
+}
+
+native_configure_base_services(){
+  _ncbs_session="$(native_choose_session_manager)"
+  for _ncbs_svc in dbus "$_ncbs_session" chrony; do
+    if [ "$_ncbs_svc" = "chrony" ]; then
+      _ncbs_svc="$(native_choose_chrony_service)"
+    fi
+    if [ "$_ncbs_svc" = "elogind" ] && ! native_service_exists elogind && ! native_command elogind >/dev/null 2>&1; then
+      continue
+    fi
+    if ! native_service_exists "$_ncbs_svc"; then
+      if ! native_ensure_service "$_ncbs_svc"; then
+        if [ "$_ncbs_svc" = "chrony" ] || [ "$_ncbs_svc" = "chronyd" ] || [ "$_ncbs_svc" = "elogind" ]; then
+          warn "Servicio opcional $_ncbs_svc no disponible; se omite"
+        else
+          warn "No se pudo crear el servicio nativo $_ncbs_svc"
+          FINAL_ERROR=1
+        fi
+        continue
+      fi
+    fi
+    # En runit el runlevel activo puede arrancar el servicio al enlazarlo.
+    # Durante una sesion se programa el enlace en rc.local, antes del proximo
+    # runsvdir, sin tocar el runlevel activo. En s6, set/commit solo preparan el
+    # arranque; live install queda diferido.
+    if [ "${IN_SESSION:-0}" -eq 1 ] && [ "$INIT_SYS" = "runit" ]; then
+      native_runit_enable_boot "$_ncbs_svc" || continue
+      native_defer_service "$_ncbs_svc"
+      warn "$_ncbs_svc quedara habilitado en el proximo arranque; no se enlaza ahora"
+      continue
+    fi
+    if ! native_init_enable_boot "$_ncbs_svc"; then
+      warn "No se pudo habilitar $_ncbs_svc con $INIT_SYS"
+      continue
+    fi
+    if [ "${IN_SESSION:-0}" -eq 1 ]; then
+      native_defer_service "$_ncbs_svc"
+      continue
+    fi
+    if [ "$INIT_SYS" = "s6" ]; then
+      native_s6_live_install >/dev/null 2>&1 || warn "No se pudo instalar el estado s6 de $_ncbs_svc"
+    fi
+    native_init_start "$_ncbs_svc" >/dev/null 2>&1 || warn "No se pudo iniciar $_ncbs_svc con $INIT_SYS"
+  done
+}
+
+native_configure_greetd(){
+  native_ensure_service greetd || {
+    warn "No hay una definicion nativa ni se pudo crear el servicio greetd para $INIT_SYS"
+    return 1
+  }
+
+  # Desactivar otros gestores solo en el arranque. Si hay sesion abierta no se
+  # detienen ahora; el helper queda disponible para una activacion manual.
+  for _ncg_dm in lightdm gdm gdm3 sddm xdm lxdm ly; do
+    if dm_installed "$_ncg_dm"; then
+      native_init_disable_boot "$_ncg_dm" || true
+      if [ "${IN_SESSION:-0}" -ne 1 ]; then
+        native_init_disable_now "$_ncg_dm" || true
+      fi
+    fi
+  done
+
+  if [ "$INIT_SYS" = "slackware" ]; then
+    # rc.4.local sustituye el inicio grafico de rc.4 y mantiene greetd en
+    # primer plano. No hay un equivalente seguro start/stop para el instalador;
+    # el cambio se aplica al siguiente arranque en runlevel 4.
+    native_init_enable_boot greetd || return 1
+    DEFERRED=1
+    GREETD_BOOT_ONLY=1
+    warn "greetd quedo configurado en rc.4.local; reinicia para activarlo en runlevel 4"
+    return 0
+  fi
+
+  if [ "${IN_SESSION:-0}" -eq 1 ]; then
+    if [ "$INIT_SYS" = "runit" ]; then
+      # rc.local programa el enlace default antes del proximo runsvdir. No
+      # enlazamos ahora /run/runit/service: runsvdir podria arrancar greetd ya
+      # y cerrar la sesion actual.
+      native_runit_enable_boot greetd || return 1
+      native_defer_service greetd
+      warn "Sesion activa: greetd quedara habilitado en el proximo arranque mediante rc.local"
+    else
+      native_init_enable_boot greetd || return 1
+      native_defer_service greetd
+    fi
+    DEFERRED=1
+    native_write_enable_helper || return 1
+    ok "greetd preparado para $INIT_SYS; la sesion actual no se ha detenido"
+    return 0
+  fi
+
+  native_init_enable_boot greetd || return 1
+  if [ "$INIT_SYS" = "s6" ]; then
+    native_s6_live_install || return 1
+  fi
+  # Los nuevos init usan tty7: tty1 conserva su agetty y no hay que matarlo.
+  if native_init_status greetd >/dev/null 2>&1; then
+    native_init_restart greetd >/dev/null 2>&1 || true
+  else
+    native_init_start greetd >/dev/null 2>&1 || true
+  fi
+  sleep 2
+  if native_init_status greetd >/dev/null 2>&1; then
+    ok "greetd esta activo ($INIT_SYS, tty$GREETD_VT)"
+    return 0
+  fi
+  warn "greetd no respondio a $INIT_SYS; revisa /var/log y el servicio nativo"
+  return 1
 }
 
 # ---------- Servicios nativos de Devuan ----------
@@ -1738,6 +3061,9 @@ dm_installed(){
   if [ "$FAMILIA" = "devuan" ] && [ "$INIT_SYS" = "runit" ] && devuan_runit_find "$_dmi_name"; then
     return 0
   fi
+  if [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
+    native_service_exists "$_dmi_name" && return 0
+  fi
   return 1
 }
 DM_FOUND=""
@@ -2077,7 +3403,11 @@ gentoo_write_use_flags(){
 }
 
 gentoo_greetd_vt(){
-  if [ "${FAMILIA:-}" = "gentoo" ] && [ "${INIT_SYS:-}" = "openrc" ]; then
+  # OpenRC de Gentoo/Artix/Alpine y los init rc.d de Slackware conservan el
+  # agetty de tty1; greetd usa tty7 para no disputarse la consola.
+  if [ "${FAMILIA:-}" = "artix" ] || [ "${FAMILIA:-}" = "alpine" ] || \
+     [ "${FAMILIA:-}" = "slackware" ] || \
+     { [ "${FAMILIA:-}" = "gentoo" ] && [ "${INIT_SYS:-}" = "openrc" ]; }; then
     printf '7\n'
   else
     printf '1\n'
@@ -2105,6 +3435,205 @@ gentoo_emerge(){
   # interactivo emerge pide confirmacion antes de aplicar los cambios.
   sudo emerge "$_ge_ask" --verbose --update --deep --newuse --pretend "$@" >>"${WLR_LOG:-/tmp/dwl-gentoo-emerge.log}" 2>&1 || return 1
   sudo emerge "$_ge_ask" --verbose --update --deep --newuse "$@"
+}
+
+# ---------- Gestion de paquetes de las familias sin systemd ----------
+pacman_package_available(){
+  pacman -Si "$1" >/dev/null 2>&1 || pacman -Q "$1" >/dev/null 2>&1
+}
+
+alpine_package_available(){
+  apk info -e "$1" >/dev/null 2>&1 && return 0
+  # -e limita la busqueda al nombre exacto; no se aceptan coincidencias parciales.
+  apk search -e -q "$1" 2>/dev/null | grep -q .
+}
+
+alpine_install_packages(){
+  [ -n "${ALPINE_OK:-}" ] || return 0
+  # shellcheck disable=SC2086
+  if ! sudo apk add --no-cache $ALPINE_OK; then
+    warn "apk no pudo instalar todo junto; se reintenta paquete por paquete"
+    for _api_p in $ALPINE_OK; do
+      # No ocultamos la salida del reintento: el error real debe ser visible.
+      sudo apk add --no-cache "$_api_p" || warn "No se pudo instalar: $_api_p"
+    done
+  fi
+}
+
+slackware_package_available(){
+  command -v slackpkg >/dev/null 2>&1 || return 1
+  # slackpkg search imprime "[ estado ] - nombre-version-arquitectura-build".
+  # Analizamos esas lineas, no descripciones ni coincidencias parciales.
+  slackpkg search "$1" 2>/dev/null | awk -v prefix="$1-" '
+    {
+      line=$0
+      sub(/^[[:space:]]*\[[^]]*\][[:space:]]*-[[:space:]]*/, "", line)
+      if (index(line, prefix) == 1) found=1
+    }
+    END { exit !found }
+  '
+}
+
+# Comprueba solamente lo que ya esta instalado. No consulta el repositorio:
+# asi un paquete local instalado con installpkg tambien cuenta como presente.
+slackware_package_present(){
+  _swpp_name=$1
+  case "$_swpp_name" in
+    gcc) command -v gcc >/dev/null 2>&1 ;;
+    make) command -v make >/dev/null 2>&1 ;;
+    patch) command -v patch >/dev/null 2>&1 ;;
+    perl) command -v perl >/dev/null 2>&1 ;;
+    git) command -v git >/dev/null 2>&1 ;;
+    curl) command -v curl >/dev/null 2>&1 ;;
+    unzip) command -v unzip >/dev/null 2>&1 ;;
+    pkgconf|pkg-config) command -v pkg-config >/dev/null 2>&1 || command -v pkgconf >/dev/null 2>&1 ;;
+    procps|procps-ng) command -v ps >/dev/null 2>&1 ;;
+    pciutils) command -v lspci >/dev/null 2>&1 ;;
+    fontconfig) pkg-config --exists fontconfig >/dev/null 2>&1 || command -v fc-list >/dev/null 2>&1 ;;
+    wayland) pkg-config --exists wayland-client >/dev/null 2>&1 ;;
+    wayland-protocols) pkg-config --exists wayland-protocols >/dev/null 2>&1 ;;
+    libxkbcommon) pkg-config --exists xkbcommon >/dev/null 2>&1 ;;
+    libinput) pkg-config --exists libinput >/dev/null 2>&1 ;;
+    libseat) pkg-config --exists libseat >/dev/null 2>&1 || command -v seatd >/dev/null 2>&1 ;;
+    mesa) pkg-config --exists gl >/dev/null 2>&1 || pkg-config --exists gl-api >/dev/null 2>&1 ;;
+    libdrm) pkg-config --exists libdrm >/dev/null 2>&1 ;;
+    pango) pkg-config --exists pango >/dev/null 2>&1 ;;
+    cairo) pkg-config --exists cairo >/dev/null 2>&1 ;;
+    pixman) pkg-config --exists pixman-1 >/dev/null 2>&1 ;;
+    dbus) command -v dbus-daemon >/dev/null 2>&1 || pkg-config --exists dbus-1 >/dev/null 2>&1 ;;
+    seatd) native_command seatd >/dev/null 2>&1 ;;
+    elogind) native_command elogind >/dev/null 2>&1 ;;
+    pipewire) command -v pipewire >/dev/null 2>&1 || pkg-config --exists libpipewire-0.3 >/dev/null 2>&1 ;;
+    wireplumber) command -v wireplumber >/dev/null 2>&1 ;;
+    chrony) command -v chronyd >/dev/null 2>&1 || command -v chrony >/dev/null 2>&1 ;;
+    greetd) command -v greetd >/dev/null 2>&1 ;;
+    tuigreet|agreety) command -v tuigreet >/dev/null 2>&1 || command -v agreety >/dev/null 2>&1 ;;
+    firefox|mozilla-firefox) command -v firefox >/dev/null 2>&1 || command -v mozilla-firefox >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Devuelve el primer paquete ya instalado; si ninguno lo esta, el primero que
+# slackpkg ofrece. Sirve para pkgconf/pkg-config y firefox/mozilla-firefox.
+slackware_pick_package(){
+  for _swpk_p in "$@"; do
+    if slackware_package_present "$_swpk_p"; then
+      printf '%s\n' "$_swpk_p"
+      return 0
+    fi
+  done
+  for _swpk_p in "$@"; do
+    if slackware_package_available "$_swpk_p"; then
+      printf '%s\n' "$_swpk_p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Resuelve los nombres que no coinciden entre pkgtools y los paquetes nativos.
+# En particular, seatd proporciona libseat en Slackware.
+slackware_required_package_choice(){
+  case "${1:-}" in
+    pkgconf) slackware_pick_package pkgconf pkg-config ;;
+    procps) slackware_pick_package procps procps-ng ;;
+    libseat) slackware_pick_package libseat seatd ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+slackware_install_local_packages(){
+  _swlp_failed=0
+  for _swlp_p in ${DWL_SLACKWARE_PACKAGES:-}; do
+    if [ ! -f "$_swlp_p" ]; then
+      warn "Paquete local no existe: $_swlp_p"
+      _swlp_failed=1
+      continue
+    fi
+    _swlp_tool="$(native_command installpkg 2>/dev/null)" || _swlp_tool=""
+    if [ -z "$_swlp_tool" ]; then
+      warn "Falta installpkg para el paquete local: $_swlp_p"
+      _swlp_failed=1
+      continue
+    fi
+    if ! sudo "$_swlp_tool" "$_swlp_p"; then
+      warn "No se pudo instalar el paquete local: $_swlp_p"
+      _swlp_failed=1
+    fi
+  done
+  [ "$_swlp_failed" -eq 0 ]
+}
+
+# mode=required detiene la instalacion si falta un paquete necesario; mode=optional
+# solo avisa. installpkg se usa exclusivamente para archivos locales suministrados.
+slackware_install_packages(){
+  _swp_list=$1
+  _swp_mode=${2:-required}
+  _swp_failed=""
+  _swp_missing=""
+  for _swp_p in $_swp_list; do
+    if slackware_package_present "$_swp_p"; then
+      continue
+    fi
+    if ! slackware_package_available "$_swp_p"; then
+      _swp_missing="$_swp_missing $_swp_p"
+      continue
+    fi
+    if ! sudo slackpkg install "$_swp_p"; then
+      _swp_failed="$_swp_failed $_swp_p"
+    fi
+  done
+  if [ -n "$_swp_missing" ]; then
+    if [ "$_swp_mode" = "required" ]; then
+      warn "Paquetes nativos necesarios no disponibles:$_swp_missing. Instala los .txz correspondientes y repeti con DWL_SLACKWARE_PACKAGES."
+      return 1
+    fi
+    warn "Paquetes opcionales no disponibles:$_swp_missing"
+  fi
+  if [ -n "$_swp_failed" ]; then
+    if [ "$_swp_mode" = "required" ]; then
+      warn "slackpkg no pudo instalar:$_swp_failed"
+      return 1
+    fi
+    warn "No se pudo instalar con slackpkg:$_swp_failed"
+  fi
+  return 0
+}
+
+native_configure_keymap(){
+  case "$INIT_SYS" in
+    openrc)
+      _nck_file="$DWL_NATIVE_ETC/conf.d/keymaps"
+      sudo mkdir -p "$DWL_NATIVE_ETC/conf.d" || return 1
+      if grep -q '^[[:space:]]*keymap[[:space:]]*=' "$_nck_file" 2>/dev/null; then
+        sudo sed -i "s|^[[:space:]]*keymap[[:space:]]*=.*|keymap=\"$KB_CONSOLE\"|" "$_nck_file"
+      elif grep -q '^[[:space:]]*KEYMAP[[:space:]]*=' "$_nck_file" 2>/dev/null; then
+        sudo sed -i "s|^[[:space:]]*KEYMAP[[:space:]]*=.*|keymap=\"$KB_CONSOLE\"|" "$_nck_file"
+      else
+        printf '\nkeymap="%s"\n' "$KB_CONSOLE" | sudo tee -a "$_nck_file" >/dev/null
+      fi
+      ;;
+    slackware)
+      _nck_file="$DWL_NATIVE_ETC/rc.d/rc.keymap"
+      if [ -f "$_nck_file" ] && grep -q 'loadkeys' "$_nck_file" 2>/dev/null; then
+        sudo sed -i "s|loadkeys .*|loadkeys $KB_CONSOLE|" "$_nck_file"
+      elif [ -f "$_nck_file" ]; then
+        printf '\nloadkeys %s\n' "$KB_CONSOLE" | sudo tee -a "$_nck_file" >/dev/null
+      else
+        printf '#!/bin/sh\nloadkeys %s\n' "$KB_CONSOLE" | sudo tee "$_nck_file" >/dev/null
+        sudo chmod 755 "$_nck_file"
+      fi
+      ;;
+    *)
+      _nck_file="$DWL_NATIVE_ETC/vconsole.conf"
+      if grep -q '^KEYMAP=' "$_nck_file" 2>/dev/null; then
+        sudo sed -i "s|^KEYMAP=.*|KEYMAP=$KB_CONSOLE|" "$_nck_file"
+      else
+        printf 'KEYMAP=%s\n' "$KB_CONSOLE" | sudo tee -a "$_nck_file" >/dev/null
+      fi
+      ;;
+  esac
+  sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
 }
 
 if [ "$FAMILIA" = "void" ]; then
@@ -2590,6 +4119,229 @@ elif [ "$FAMILIA" = "gentoo" ]; then
     fi
   fi
   sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
+
+elif [ "$FAMILIA" = "artix" ]; then
+  hdr "PAQUETES - ARTIX ($INIT_SYS)"
+  info "Instalando paquetes para Artix con pacman; init activo: $INIT_SYS"
+  # Artix separa los scripts de servicio por init. Se instalan solo las
+  # variantes del init real, nunca systemd ni otro supervisor alternativo.
+  sudo pacman -Sy --noconfirm >/dev/null 2>&1 || warn "No se pudo actualizar el indice de pacman; se usara el existente"
+  ARTIX_PKGS="base-devel git pkgconf patch perl curl unzip fontconfig procps-ng nano pciutils
+    wayland wayland-protocols libxkbcommon libinput libseat xorg-xwayland mesa libdrm
+    pango cairo pixman libgudev fcft tllist foot wmenu fastfetch pipewire wireplumber
+    pipewire-alsa pipewire-pulse swaybg swaylock grim slurp wl-clipboard brightnessctl
+    xdg-utils imv chrony btop cowsay dbus lf mpv zathura zathura-pdf-poppler"
+  ARTIX_SESSION=seatd
+  if pacman -Q elogind >/dev/null 2>&1 && ! pacman -Q seatd >/dev/null 2>&1; then
+    ARTIX_SESSION=elogind
+  elif ! pacman_package_available seatd && pacman_package_available elogind; then
+    ARTIX_SESSION=elogind
+  fi
+  ARTIX_PKGS="$ARTIX_PKGS $ARTIX_SESSION"
+  if [ "$USE_GREETD" = "1" ]; then
+    ARTIX_PKGS="$ARTIX_PKGS greetd"
+    if pacman_package_available greetd-tuigreet; then
+      ARTIX_PKGS="$ARTIX_PKGS greetd-tuigreet"
+    elif pacman_package_available tuigreet; then
+      ARTIX_PKGS="$ARTIX_PKGS tuigreet"
+    elif pacman_package_available greetd-agreety; then
+      ARTIX_PKGS="$ARTIX_PKGS greetd-agreety"
+    fi
+  fi
+  for _ap_svc in dbus "$ARTIX_SESSION" greetd; do
+    [ "$_ap_svc" = "greetd" ] && [ "$USE_GREETD" != "1" ] && continue
+    if pacman_package_available "$_ap_svc-$INIT_SYS"; then
+      ARTIX_PKGS="$ARTIX_PKGS $_ap_svc-$INIT_SYS"
+    fi
+  done
+  # No instalamos chrony y chronyd como dos servicios: dinit usa chronyd,
+  # mientras que los otros init de Artix suelen publicar chrony.
+  if pacman_package_available "chrony-$INIT_SYS"; then
+    ARTIX_PKGS="$ARTIX_PKGS chrony-$INIT_SYS"
+  elif pacman_package_available "chronyd-$INIT_SYS"; then
+    ARTIX_PKGS="$ARTIX_PKGS chronyd-$INIT_SYS"
+  fi
+  if [ "$DWL_SKIP_FIREFOX" != "1" ]; then ARTIX_PKGS="$ARTIX_PKGS firefox"; fi
+  if wlr_repo_check; then
+    WLR_MODO=repo
+    ARTIX_PKGS="$ARTIX_PKGS wlroots$WLR_SERIE"
+    ok "wlroots $WLR_REPO_VER disponible en Artix"
+  else
+    WLR_MODO=fuente
+    warn "Artix no tiene wlroots $WLR_SERIE.x visible; se compilara desde fuente"
+    ARTIX_PKGS="$ARTIX_PKGS meson ninja gcc make libffi expat libxml2 libglvnd mesa vulkan-headers vulkan-icd-loader libxcb xcb-util-wm xcb-util-renderutil xcb-util-image xcb-util-errors xcb-util-cursor xcb-util-keysyms xcb-util-xrm libdisplay-info libliftoff hwdata libpciaccess bison flex glslang lcms2"
+  fi
+  ARTIX_OK=""; ARTIX_NO=""
+  for _ap_p in $ARTIX_PKGS; do
+    if pacman_package_available "$_ap_p"; then ARTIX_OK="$ARTIX_OK $_ap_p"; else ARTIX_NO="$ARTIX_NO $_ap_p"; fi
+  done
+  [ -n "$ARTIX_NO" ] && warn "Paquetes no disponibles en Artix, se omiten:$ARTIX_NO"
+  if [ -n "$ARTIX_OK" ]; then
+    # shellcheck disable=SC2086
+    if ! sudo pacman -S --needed --noconfirm $ARTIX_OK; then
+      warn "pacman no pudo instalar todo junto; se reintenta paquete por paquete"
+      for _ap_p in $ARTIX_OK; do
+        sudo pacman -S --needed --noconfirm "$_ap_p" || warn "No se pudo instalar: $_ap_p"
+      done
+    fi
+  fi
+  nerd_font_github
+  native_configure_base_services
+  GREETER_USER="greeter"
+  SEAT_GROUP="seat"
+  native_configure_keymap
+
+elif [ "$FAMILIA" = "alpine" ]; then
+  hdr "PAQUETES - ALPINE (OpenRC)"
+  info "Instalando paquetes para Alpine con apk y servicios OpenRC"
+  sudo apk update >/dev/null 2>&1 || warn "apk update reporto errores; se usara el indice existente"
+  ALPINE_PKGS="build-base git pkgconf patch perl curl unzip fontconfig procps-ng nano pciutils
+    wayland-dev wayland-protocols libxkbcommon-dev libinput-dev libseat-dev
+    xwayland mesa-dev libdrm-dev pango-dev cairo-dev pixman-dev libgudev-dev fcft-dev tllist-dev
+    foot wmenu fastfetch pipewire pipewire-alsa pipewire-pulse wireplumber
+    swaybg swaylock grim slurp wl-clipboard brightnessctl xdg-utils imv chrony
+    btop cowsay dbus lf mpv zathura zathura-pdf-poppler"
+  ALPINE_SESSION=seatd
+  if apk info -e elogind >/dev/null 2>&1 && ! apk info -e seatd >/dev/null 2>&1; then
+    ALPINE_SESSION=elogind
+  elif ! alpine_package_available seatd && alpine_package_available elogind; then
+    ALPINE_SESSION=elogind
+  fi
+  ALPINE_PKGS="$ALPINE_PKGS $ALPINE_SESSION"
+  if [ "$USE_GREETD" = "1" ]; then
+    ALPINE_PKGS="$ALPINE_PKGS greetd greetd-agreety"
+    if alpine_package_available greetd-tuigreet; then
+      ALPINE_PKGS="$ALPINE_PKGS greetd-tuigreet"
+    elif alpine_package_available tuigreet; then
+      ALPINE_PKGS="$ALPINE_PKGS tuigreet"
+    fi
+  fi
+  for _aal_svc in dbus "$ALPINE_SESSION" pipewire wireplumber greetd; do
+    [ "$_aal_svc" = "greetd" ] && [ "$USE_GREETD" != "1" ] && continue
+    if alpine_package_available "$_aal_svc-openrc"; then
+      ALPINE_PKGS="$ALPINE_PKGS $_aal_svc-openrc"
+    fi
+  done
+  if alpine_package_available chrony-openrc; then
+    ALPINE_PKGS="$ALPINE_PKGS chrony-openrc"
+  elif alpine_package_available chronyd-openrc; then
+    ALPINE_PKGS="$ALPINE_PKGS chronyd-openrc"
+  fi
+  if [ "$DWL_SKIP_FIREFOX" != "1" ]; then ALPINE_PKGS="$ALPINE_PKGS firefox"; fi
+  if wlr_repo_check; then
+    WLR_MODO=repo
+    ALPINE_PKGS="$ALPINE_PKGS $WLR_PKG"
+    ok "wlroots $WLR_REPO_VER disponible en Alpine ($WLR_PKG)"
+  else
+    WLR_MODO=fuente
+    warn "Alpine no tiene wlroots $WLR_SERIE.x visible; se compilara desde fuente"
+    ALPINE_PKGS="$ALPINE_PKGS meson ninja libffi-dev expat-dev libxml2-dev libglvnd-dev vulkan-loader-dev libxcb-dev xcb-util-wm-dev xcb-util-renderutil-dev xcb-util-image-dev xcb-util-errors-dev xcb-util-cursor-dev xcb-util-keysyms-dev libdisplay-info-dev libliftoff-dev hwdata libpciaccess-dev bison flex glslang lcms2-dev"
+  fi
+  ALPINE_OK=""; ALPINE_NO=""
+  for _aal_p in $ALPINE_PKGS; do
+    if alpine_package_available "$_aal_p"; then ALPINE_OK="$ALPINE_OK $_aal_p"; else ALPINE_NO="$ALPINE_NO $_aal_p"; fi
+  done
+  [ -n "$ALPINE_NO" ] && warn "Paquetes no disponibles en Alpine, se omiten:$ALPINE_NO"
+  alpine_install_packages
+  nerd_font_github
+  native_configure_base_services
+  GREETER_USER="greeter"
+  SEAT_GROUP="video"
+  native_configure_keymap
+
+elif [ "$FAMILIA" = "slackware" ]; then
+  hdr "PAQUETES - SLACKWARE (pkgtools + rc.d)"
+  info "Instalando paquetes con slackpkg/installpkg, sin reutilizar la lista de Arch"
+  if command -v slackpkg >/dev/null 2>&1; then
+    sudo slackpkg update >/dev/null 2>&1 || warn "slackpkg update reporto errores; se usara el indice existente"
+  else
+    warn "slackpkg no esta instalado; solo se aceptaran paquetes ya presentes o .txz locales"
+  fi
+  # Los paquetes locales se instalan primero para que los probes de abajo los
+  # reconozcan. No se descarga codigo de terceros automaticamente.
+  slackware_install_local_packages || err "No se pudieron instalar los paquetes locales de Slackware."
+
+  # El paquete oficial seatd usa -Dlibseat-logind=elogind y no instala rc.*.
+  # Por tanto el gestor de sesiones activo es elogind. Si libseat falta, se
+  # selecciona seatd como proveedor de la biblioteca y se instala mas abajo,
+  # sin crear ni iniciar un segundo daemon de sesiones.
+  SLACKWARE_SESSION=elogind
+
+  SLACKWARE_REQUIRED=""
+  SLACKWARE_MISSING=""
+  for _swr_name in gcc make pkgconf patch perl git curl unzip fontconfig procps pciutils \
+    wayland wayland-protocols libxkbcommon libinput libseat mesa libdrm pango cairo pixman dbus; do
+    _swr_choice="$(slackware_required_package_choice "$_swr_name" 2>/dev/null)" || _swr_choice=""
+    if [ -z "$_swr_choice" ]; then
+      SLACKWARE_MISSING="$SLACKWARE_MISSING $_swr_name"
+      continue
+    fi
+    if slackware_package_present "$_swr_choice"; then
+      continue
+    fi
+    if slackware_package_available "$_swr_choice"; then
+      SLACKWARE_REQUIRED="$SLACKWARE_REQUIRED $_swr_choice"
+    else
+      SLACKWARE_MISSING="$SLACKWARE_MISSING $_swr_choice"
+    fi
+  done
+
+  # Falta el gestor de sesiones seleccionado; no se instalan ambos a la vez.
+  if ! slackware_package_present "$SLACKWARE_SESSION"; then
+    if slackware_package_available "$SLACKWARE_SESSION"; then
+      SLACKWARE_REQUIRED="$SLACKWARE_REQUIRED $SLACKWARE_SESSION"
+    else
+      SLACKWARE_MISSING="$SLACKWARE_MISSING $SLACKWARE_SESSION"
+    fi
+  fi
+
+  if [ "$USE_GREETD" = "1" ]; then
+    _swr_greet="$(slackware_pick_package greetd 2>/dev/null)" || _swr_greet=""
+    if [ -z "$_swr_greet" ]; then
+      SLACKWARE_MISSING="$SLACKWARE_MISSING greetd"
+    elif ! slackware_package_present "$_swr_greet" && slackware_package_available "$_swr_greet"; then
+      SLACKWARE_REQUIRED="$SLACKWARE_REQUIRED $_swr_greet"
+    fi
+    _swr_greeter="$(slackware_pick_package tuigreet agreety 2>/dev/null)" || _swr_greeter=""
+    if [ -z "$_swr_greeter" ]; then
+      SLACKWARE_MISSING="$SLACKWARE_MISSING tuigreet-o-agreety"
+    elif ! slackware_package_present "$_swr_greeter" && slackware_package_available "$_swr_greeter"; then
+      SLACKWARE_REQUIRED="$SLACKWARE_REQUIRED $_swr_greeter"
+    fi
+  fi
+  if [ -n "$SLACKWARE_MISSING" ]; then
+    err "Faltan paquetes nativos necesarios de Slackware:$SLACKWARE_MISSING. Instala sus .txz y repeti con DWL_SLACKWARE_PACKAGES; no se continuara con dependencias inventadas."
+  fi
+  slackware_install_packages "$SLACKWARE_REQUIRED" required || \
+    err "No se pudieron instalar las dependencias nativas necesarias de Slackware."
+
+  # Aplicaciones y audio opcionales: un nombre ausente no obliga a recompilar
+  # todo el escritorio, pero queda visible en el aviso.
+  SLACKWARE_OPTIONAL="chrony pipewire wireplumber foot wmenu fastfetch swaybg swaylock grim slurp wl-clipboard brightnessctl xdg-utils imv btop cowsay lf mpv zathura zathura-pdf-poppler"
+  if [ "$DWL_SKIP_FIREFOX" != "1" ]; then
+    _swo_browser="$(slackware_pick_package firefox mozilla-firefox 2>/dev/null)" || _swo_browser=""
+    if [ -n "$_swo_browser" ]; then
+      SLACKWARE_OPTIONAL="$SLACKWARE_OPTIONAL $_swo_browser"
+    else
+      warn "No se encontro Firefox/mozilla-firefox en Slackware; se omite el navegador opcional"
+    fi
+  fi
+  slackware_install_packages "$SLACKWARE_OPTIONAL" optional || warn "Algunos paquetes opcionales de Slackware no se instalaron."
+
+  for _swp_c in git make gcc; do
+    command -v "$_swp_c" >/dev/null 2>&1 || err "Falta '$_swp_c' despues de instalar paquetes de Slackware. Instala el paquete nativo o suministra los .txz mediante DWL_SLACKWARE_PACKAGES."
+  done
+  if ! command -v pkg-config >/dev/null 2>&1 && ! command -v pkgconf >/dev/null 2>&1; then
+    err "Falta pkg-config/pkgconf despues de instalar paquetes de Slackware."
+  fi
+  # build_wlroots_fuente compila las bibliotecas que falten; no se inventan
+  # nombres de paquetes Arch para simular una resolucion de dependencias.
+  WLR_MODO=fuente
+  nerd_font_github
+  native_configure_base_services
+  GREETER_USER="greeter"
+  SEAT_GROUP="video"
+  native_configure_keymap
 
 else
   hdr "PAQUETES - ARCH LINUX"
@@ -3371,7 +5123,10 @@ for DM in lightdm gdm gdm3 sddm xdm lxdm ly; do
       warn "Hay $DM instalado: se desactivara al reiniciar (no ahora, para no cortar tu sesion)"
     else
       info "Desactivando $DM (en su lugar se usa greetd)..."
-      if [ "$FAMILIA" = "void" ]; then
+      if [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
+        native_init_disable_boot "$DM" || true
+        native_init_disable_now "$DM" || true
+      elif [ "$FAMILIA" = "void" ]; then
         sudo sv down "$DM" >/dev/null 2>&1; sudo rm -f "/var/service/$DM"
       elif [ "$INIT_SYS" = "openrc" ]; then
         sudo rc-update del "$DM" default >/dev/null 2>&1 || true
@@ -3409,7 +5164,7 @@ sudo chmod 700 /var/lib/greetd
 if [ "$GREETER_KIND" = "agreety" ]; then
   POWER_FLAGS=""
   warn "agreety no admite los botones de energia de tuigreet"
-elif [ "$FAMILIA" = "devuan" ]; then
+elif [ "$FAMILIA" = "devuan" ] || [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
   POWER_FLAGS=""
   if command -v loginctl >/dev/null 2>&1; then
     _dvl_ok=1
@@ -3605,6 +5360,11 @@ EN
   fi
   fi   # <- fin del MODO ACTIVO (DEFERRED=0)
 
+elif [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
+
+  # --- 6e) Artix (OpenRC/runit/s6/dinit), Alpine OpenRC y Slackware rc.d ---
+  native_configure_greetd || FINAL_ERROR=1
+
 elif [ "$FAMILIA" = "devuan" ]; then
 
   # --- 6d) Devuan: sysvinit, OpenRC o runit segun el init activo ---
@@ -3740,8 +5500,27 @@ if [ "$USE_GREETD" = 0 ]; then
     echo " Al reiniciar entra con ese gestor y elige 'dwl' en el menu de sesion."
   else
     echo " greetd no se configuro (tuigreet no esta en tu distro) y no hay gestor de sesion."
-    echo " Instala lightdm o gdm (sudo apt install lightdm) para entrar a dwl."
+    echo " Instala lightdm o gdm con el gestor de paquetes de tu distribucion para entrar a dwl."
   fi
+  echo
+elif [ "${GREETD_BOOT_ONLY:-0}" -eq 1 ]; then
+  echo " Slackware: greetd quedo en rc.4.greetd -> rc.4.local (runlevel 4)."
+  echo " No se ejecuto el script de control; reinicia para activarlo."
+  echo
+elif [ "${DEFERRED:-0}" -eq 1 ] && { [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; }; then
+  echo " Modo seguro (sesion activa): no se ha detenido tu sesion actual."
+  case "$INIT_SYS" in
+    runit)
+      echo "   * greetd quedo programado en /etc/runit/rc.local para el proximo arranque."
+      echo "   * No se enlazo en el runlevel activo; puedes activarlo ahora con: sudo /usr/local/sbin/dwl-enable-greetd"
+      ;;
+    s6)
+      echo "   * La definicion y el arranque por defecto quedan preparados con s6."
+      echo "   * La definicion no se marco como habilitada antes de comprobar la sesion."
+      echo "   * No se ejecuto 's6 live install' durante la sesion; revisa el estado tras reiniciar."
+      ;;
+    *) echo "   * greetd quedo habilitado para el proximo arranque con $INIT_SYS." ;;
+  esac
   echo
 elif [ "${DEFERRED:-0}" -eq 1 ] && [ "$FAMILIA" != "void" ]; then
   echo " Modo seguro (sesion activa): greetd queda habilitado y los otros gestores desactivados."
@@ -3774,12 +5553,17 @@ echo "   Devuan OpenRC:   sudo rc-service greetd status"
 echo "   Devuan runit:    sudo sv status /etc/service/greetd"
 echo "   Gentoo OpenRC:  sudo rc-service greetd status"
 echo "                   sudo tail -n 30 /var/log/greetd.err.log"
+echo "   Artix/Alpine OpenRC: sudo rc-service greetd status"
+echo "   Artix runit:    sudo sv status /run/runit/service/greetd"
+echo "   Artix s6:       sudo s6 live status greetd"
+echo "   Artix dinit:    sudo dinitctl is-started greetd"
+echo "   Slackware:      revisa /etc/rc.d/rc.4.local y /etc/inittab; reinicia en runlevel 4"
 echo "   Arch, Fedora, Debian y Gentoo (systemd):  systemctl status greetd"
 echo "          journalctl -u greetd -b"
 if [ "$GREETD_VT" = "1" ]; then
   echo "   (recuerda: tty2..tty6 siguen con agetty, entra por ahi)"
 else
-  echo "   (greetd esta en tty$GREETD_VT; agetty.tty1 se conserva en Gentoo OpenRC)"
+  echo "   (greetd esta en tty$GREETD_VT; agetty.tty1 se conserva)"
 fi
 echo
 fi

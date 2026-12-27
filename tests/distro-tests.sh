@@ -11,7 +11,7 @@ trap 'rm -rf "$TMP_ROOT"' EXIT HUP INT TERM
 MOCK_BIN="$TMP_ROOT/mock-bin"
 mkdir -p "$MOCK_BIN" || exit 1
 
-for cmd in sudo pacman dnf apt-get xbps-install emerge portageq curl wget git; do
+for cmd in sudo pacman dnf apt-get xbps-install emerge portageq apk installpkg slackpkg curl wget git; do
   cat > "$MOCK_BIN/$cmd" <<'EOF'
 #!/bin/sh
 [ -z "${CALL_LOG:-}" ] || printf '%s %s\n' "${0##*/}" "$*" >> "$CALL_LOG"
@@ -71,6 +71,9 @@ test_base_distros(){
   assert_distro ubuntu '' debian 0 || return 1
   assert_distro gentoo '' gentoo 0 || return 1
   assert_distro devuan '' devuan 0
+  assert_distro artix '' artix 0 || return 1
+  assert_distro alpine '' alpine 0 || return 1
+  assert_distro slackware '' slackware 0
 }
 
 test_common_derivatives(){
@@ -99,8 +102,9 @@ test_common_derivatives(){
 }
 
 test_unknown_and_incompatible_derivatives(){
-  assert_distro artix arch arch 3 || return 1
-  assert_distro artix-derivative 'artix arch' arch 3 || return 1
+  assert_distro artix-derivative 'artix arch' artix 2 || return 1
+  assert_distro alpine-derivative 'alpine' alpine 2 || return 1
+  assert_distro slackware-derivative 'slackware' slackware 2 || return 1
   assert_distro funtoo gentoo funtoo 3 || return 1
   assert_distro funtoo-derivative 'funtoo gentoo' funtoo 3 || return 1
   assert_distro mystery 'debian ubuntu' debian 2 || return 1
@@ -165,9 +169,28 @@ test_incompatible_requirements_are_explained(){
     case "$COMPAT_REASON" in *systemd*) exit 0 ;; *) exit 1 ;; esac
   ) || return 1
   (
-    dwl_detect_distro artix arch
-    if dwl_check_distro_compatibility; then exit 1; fi
-    case "$COMPAT_REASON" in *Artix*OpenRC*) exit 0 ;; *) exit 1 ;; esac
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$TMP_ROOT/no-systemd"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro artix arch || exit 1
+    dwl_check_distro_compatibility
+  ) || return 1
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$TMP_ROOT/no-systemd"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro alpine '' || exit 1
+    dwl_check_distro_compatibility
+  ) || return 1
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$TMP_ROOT/no-systemd"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro slackware '' || exit 1
+    dwl_check_distro_compatibility
   ) || return 1
   (
     dwl_detect_distro mystery 'debian ubuntu'
@@ -179,9 +202,8 @@ test_incompatible_requirements_are_explained(){
 test_reject_before_privileges_or_packages(){
   _case="$TMP_ROOT/early"
   mkdir -p "$_case" || return 1
-  for distro in artix funtoo mystery unknown; do
+  for distro in funtoo mystery unknown; do
     case "$distro" in
-      artix) _like=arch ;;
       funtoo) _like=gentoo ;;
       mystery) _like='debian ubuntu' ;;
       unknown) _like= ;;
@@ -226,6 +248,60 @@ test_ostree_rejected_before_privileges(){
   assert_file_has "$_out" 'No se instalarán paquetes'
 }
 
+test_new_families_reach_init_gate(){
+  for spec in 'artix openrc-init openrc' 'artix runit-init runit' 'artix s6-svscan s6' 'artix dinit dinit' 'alpine openrc-init openrc' 'slackware init slackware'; do
+    set -- $spec
+    _dist=$1; _pid=$2; _expected=$3
+    _case="$TMP_ROOT/preflight-$_dist-$_pid"
+    mkdir -p "$_case/proc/1" "$_case/etc/runlevels" "$_case/etc/rc.d" "$_case/etc/init.d" "$_case/run" "$_case/sbin" || return 1
+    printf 'ID=%s\nID_LIKE=""\n' "$_dist" > "$_case/os-release"
+    printf '%s\n' "$_pid" > "$_case/proc/1/comm"
+    printf '/sbin/%s\0' "$_pid" > "$_case/proc/1/cmdline"
+    ln -sf "$_pid" "$_case/sbin/init" || return 1
+    printf 'id:3:initdefault:\n' > "$_case/etc/inittab"
+    _calls="$_case/calls"; _out="$_case/out"
+    rm -f "$_calls"
+    if CALL_LOG="$_calls" DWL_OS_RELEASE="$_case/os-release" \
+      DWL_NATIVE_PROC="$_case/proc" DWL_NATIVE_ETC="$_case/etc" \
+      DWL_NATIVE_RUN="$_case/run" DWL_NATIVE_SBIN="$_case/sbin" \
+      DWL_SYSTEMD_DIR="$_case/no-systemd" DWL_OSTREE_BOOTED="$_case/no-ostree" \
+      DWL_NONINTERACTIVE=1 PATH="$MOCK_BIN:/usr/bin:/bin" \
+      sh "$INSTALLER" >"$_out" 2>&1; then
+      return 1
+    fi
+    assert_file_has "$_out" "Init detectado: $_expected" || return 1
+    assert_file_has "$_out" 'Necesitas privilegios de sudo' || return 1
+    if grep -E '^(pacman|apk|slackpkg|installpkg|curl|git) ' "$_calls" >/dev/null 2>&1; then
+      printf 'package or network command called before init gate for %s\n' "$_dist" >&2
+      return 1
+    fi
+  done
+}
+
+test_systemd_is_rejected_before_sudo_for_new_families(){
+  for distro in artix alpine slackware; do
+    _case="$TMP_ROOT/reject-systemd-$distro"
+    mkdir -p "$_case/proc/1" "$_case/etc/rc.d" "$_case/etc/runlevels" "$_case/run" "$_case/sbin" || return 1
+    printf 'ID=%s\nID_LIKE=""\n' "$distro" > "$_case/os-release"
+    printf 'systemd\n' > "$_case/proc/1/comm"
+    printf '/sbin/systemd\0' > "$_case/proc/1/cmdline"
+    ln -sf systemd "$_case/sbin/init" || return 1
+    printf 'id:3:initdefault:\n' > "$_case/etc/inittab"
+    _calls="$_case/calls"; _out="$_case/out"
+    rm -f "$_calls"
+    if CALL_LOG="$_calls" DWL_OS_RELEASE="$_case/os-release" \
+      DWL_NATIVE_PROC="$_case/proc" DWL_NATIVE_ETC="$_case/etc" \
+      DWL_NATIVE_RUN="$_case/run" DWL_NATIVE_SBIN="$_case/sbin" \
+      DWL_SYSTEMD_DIR="$_case/no-systemd" DWL_OSTREE_BOOTED="$_case/no-ostree" \
+      DWL_NONINTERACTIVE=1 PATH="$MOCK_BIN:/usr/bin:/bin" \
+      sh "$INSTALLER" >"$_out" 2>&1; then
+      return 1
+    fi
+    [ ! -e "$_calls" ] || return 1
+    assert_file_has "$_out" 'systemd' || return 1
+  done
+}
+
 run_test 'Base distributions' test_base_distros
 run_test 'Common derivatives' test_common_derivatives
 run_test 'Unknown and incompatible derivatives' test_unknown_and_incompatible_derivatives
@@ -234,6 +310,8 @@ run_test 'MX Linux requires systemd' test_mx_requires_systemd
 run_test 'Incompatible requirements are explained' test_incompatible_requirements_are_explained
 run_test 'Rejection before privileges, packages or network' test_reject_before_privileges_or_packages
 run_test 'Ostree rejection before privileges' test_ostree_rejected_before_privileges
+run_test 'New families reach the native init gate' test_new_families_reach_init_gate
+run_test 'Systemd rejection precedes sudo for new families' test_systemd_is_rejected_before_sudo_for_new_families
 
 printf '1..%d\n' "$TEST_N"
 [ "$FAILURES" -eq 0 ]
