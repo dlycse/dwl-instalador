@@ -29,3 +29,8 @@ jobs:
             echo "== shellcheck $f =="
             shellcheck -S warning "$f" || true
           done
+
+      - name: Devuan init and service tests (no root)
+        run: |
+          dash tests/devuan-tests.sh
+          bash tests/devuan-tests.sh

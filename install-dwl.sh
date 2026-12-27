@@ -1,11 +1,21 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.43 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo/Funtoo)
+# install-dwl v1.0.44 — Wayland con dwl + dwlb (Void + Arch + Fedora + Debian/Ubuntu + Gentoo/Funtoo + Devuan)
 # ============================================================
 set +e
 
-VERSION="1.0.43"
-BUILD="revision: soporte Gentoo (Portage, OpenRC/systemd, GURU opcional)"
+VERSION="1.0.44"
+BUILD="revision: soporte Devuan (sysvinit, OpenRC y runit)"
+
+# Rutas reales por defecto. Los prefijos permiten probar las funciones Devuan
+# contra un root temporal, sin instalar paquetes ni tocar el sistema.
+DWL_DEVUAN_ETC=${DWL_DEVUAN_ETC:-/etc}
+DWL_DEVUAN_VAR=${DWL_DEVUAN_VAR:-/var}
+DWL_DEVUAN_USR=${DWL_DEVUAN_USR:-/usr}
+DWL_DEVUAN_LOCAL=${DWL_DEVUAN_LOCAL:-/usr/local}
+DWL_DEVUAN_RUN=${DWL_DEVUAN_RUN:-/run}
+DWL_DEVUAN_PROC=${DWL_DEVUAN_PROC:-/proc}
+DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
 
 # --help: muestra uso y sale (sin tocar el sistema)
 case "${1:-}" in
@@ -13,7 +23,8 @@ case "${1:-}" in
     cat <<'USO'
 Uso: ./install-dwl.sh [--help]
 
-Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu y Gentoo/Funtoo.
+Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo/Funtoo y Devuan.
+Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void) y gestor de sesion.
 Requiere sudo y conexion a internet. Al terminar pide reiniciar.
 
@@ -110,27 +121,187 @@ case "${ID:-unknown}" in
   arch|manjaro|endeavouros|garuda|artix|archcraft|cachyos|arcolinux|parabola) FAMILIA="arch" ;;
   fedora|nobara) FAMILIA="fedora" ;;
   gentoo|funtoo) FAMILIA="gentoo" ;;
-  devuan) err "Devuan usa sysvinit, no systemd: este instalador no es compatible." ;;
+  devuan) FAMILIA="devuan" ;;
   debian|ubuntu|linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx) FAMILIA="debian" ;;
-  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *gentoo*|*funtoo*) FAMILIA="gentoo" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
+  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *gentoo*|*funtoo*) FAMILIA="gentoo" ;; *devuan*) FAMILIA="devuan" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
 esac
-[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu y Gentoo (y derivadas)."
+[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu, Gentoo/Funtoo y Devuan (y derivadas)."
 info "Distro detectada: ${ID:-unknown} (familia: $FAMILIA)"
-# systemd es obligatorio salvo Void (runit) y Gentoo (que puede usar OpenRC o systemd)
+# systemd es obligatorio salvo Void, Gentoo y Devuan. Devuan no se instala
+# ni se cambia a systemd: se selecciona el init que ya esta ejecutando como PID 1.
 case "$FAMILIA" in
-  void|gentoo) ;;
+  void|gentoo|devuan) ;;
   *) [ -d /run/systemd/system ] || err "Este instalador necesita systemd (${ID:-tu distro} no lo usa: Artix con OpenRC/runit no esta soportado)." ;;
 esac
+
+# Devuan puede tener varios init instalados a la vez. No basta con encontrar
+# rc-update, runit o /etc/sv: hay que mirar el proceso real de PID 1. El nombre
+# de /sbin/init también ayuda cuando el kernel lo muestra simplemente como init.
+detect_devuan_init(){
+  _dvi_proc=${DWL_DEVUAN_PROC:-/proc}
+  _dvi_etc=${DWL_DEVUAN_ETC:-/etc}
+  _dvi_run=${DWL_DEVUAN_RUN:-/run}
+  _dvi_sbin=${DWL_DEVUAN_SBIN:-/sbin}
+  _dvi_comm="$(cat "$_dvi_proc/1/comm" 2>/dev/null)"
+  _dvi_cmd="$(cat "$_dvi_proc/1/cmdline" 2>/dev/null | tr '\0' ' ')"
+  [ -n "$_dvi_cmd" ] || _dvi_cmd="$(ps -p 1 -o args= 2>/dev/null)"
+  _dvi_target="$(readlink -f "$_dvi_sbin/init" 2>/dev/null)"
+  _dvi_pid1="$_dvi_comm $_dvi_cmd"
+  _dvi_argv0="$(printf '%s\n' "$_dvi_cmd" | awk '{print $1; exit}')"
+  _dvi_argv0=${_dvi_argv0##*/}
+  _dvi_target_name=${_dvi_target##*/}
+
+  # Primero se clasifica el proceso real de PID 1. Los paquetes OpenRC/runit
+  # instalados no son, por si solos, una senal de que esten activos. Se comparan
+  # nombres completos: un argumento como /tmp/runit-test no es el init runit.
+  case "$_dvi_comm" in
+    systemd|systemd-init) INIT_SYS=systemd; return 0 ;;
+    runsvdir|runit-init|runit) INIT_SYS=runit; return 0 ;;
+    openrc-init|openrc) INIT_SYS=openrc; return 0 ;;
+  esac
+  case "$_dvi_argv0" in
+    systemd|systemd-init) INIT_SYS=systemd; return 0 ;;
+    runsvdir|runit-init|runit) INIT_SYS=runit; return 0 ;;
+    openrc-init|openrc) INIT_SYS=openrc; return 0 ;;
+  esac
+
+  # /sbin/init ayuda cuando el kernel solo muestra "init". No se usa para
+  # reetiquetar un PID 1 claramente diferente (por ejemplo, python). Una enlace
+  # generico se deja para runtime, para no ocultar OpenRC con sysvinit.
+  case "$_dvi_comm" in
+    init|sysvinit|"")
+      case "$_dvi_argv0" in
+        init|sysvinit|"")
+          case "$_dvi_target_name" in
+            systemd|systemd-init) INIT_SYS=systemd; return 0 ;;
+            runsvdir|runit-init|runit) INIT_SYS=runit; return 0 ;;
+            openrc-init|openrc) INIT_SYS=openrc; return 0 ;;
+          esac
+          ;;
+      esac
+      ;;
+  esac
+
+  # Si /proc tiene una identidad de PID 1 pero no la reconocemos, no la
+  # sustituimos por marcas de runtime: podrian ser restos de otro init. Un init
+  # generico solo se admite si su destino también es sysvinit o init generico.
+  if [ -n "$_dvi_comm" ]; then
+    case "$_dvi_pid1" in
+      "init init "*|"init /sbin/init "*|"init /usr/sbin/init "*|"init /bin/init "*|\
+      "init /sbin/init"|"init /usr/sbin/init"|"init /bin/init")
+        case "$_dvi_target" in
+          *sysvinit*|""|"$_dvi_sbin/init"|"/usr/sbin/init"|"/sbin/init"|"/bin/init") ;;
+          *) return 1 ;;
+        esac
+        ;;
+      "sysvinit"|"sysvinit "*) ;;
+      *) return 1 ;;
+    esac
+  fi
+
+  # Una marca de systemd en runtime es motivo de rechazo, aunque PID 1 aparezca
+  # como un init generico. No se continuara con un instalador que no lo soporta.
+  if [ -d "$_dvi_run/systemd/system" ]; then
+    INIT_SYS=systemd
+    return 0
+  fi
+
+  # En Devuan OpenRC puede arrancar desde sysvinit como PID 1. /run/openrc es
+  # un directorio de runtime, no el simple hecho de tener instalado rc-update.
+  if [ -d "$_dvi_run/openrc" ] || [ -e "$_dvi_run/openrc/init" ]; then
+    INIT_SYS=openrc
+    return 0
+  fi
+
+  # Un PID 1 generico init/sysvinit ya identificado es sysvinit, aunque haya
+  # un runsvdir funcionando como servicio. OpenRC ya se detecto arriba por su
+  # marca de runtime porque puede arrancar desde sysvinit. No se acepta un
+  # nombre arbitrario que solo contenga "init".
+  case "$_dvi_pid1" in
+    "sysvinit"|"sysvinit "*) INIT_SYS=sysvinit; return 0 ;;
+    "init init "*|"init /sbin/init "*|"init /usr/sbin/init "*|"init /bin/init "*|\
+    "init /sbin/init"|"init /usr/sbin/init"|"init /bin/init")
+      case "$_dvi_target" in
+        *sysvinit*|""|"$_dvi_sbin/init"|"/usr/sbin/init"|"/sbin/init"|"/bin/init")
+          INIT_SYS=sysvinit; return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+  esac
+
+  # Solo cuando PID 1 es generico o no hay datos de /proc, otros procesos
+  # pueden revelar que OpenRC o runit esta activo.
+  _dvi_active="$(ps -eo comm= 2>/dev/null | awk '
+    $1 == "runsvdir" || $1 == "runit-init" { print "runit"; exit }
+    $1 == "openrc-init" || $1 == "openrc" { print "openrc"; exit }
+  ')"
+  if [ -n "$_dvi_active" ]; then INIT_SYS="$_dvi_active"; return 0; fi
+
+  if [ -d "$_dvi_run/runit" ] || [ -d "$_dvi_run/runit/supervise" ]; then
+    INIT_SYS=runit
+    return 0
+  fi
+
+  # Sin /proc no se debe adivinar a partir de paquetes instalados. Solo se
+  # aceptan senales positivas de runtime o el init SysV por defecto.
+  if [ -z "${_dvi_comm}${_dvi_cmd}" ]; then
+    if command -v sv >/dev/null 2>&1 && [ -L "$_dvi_etc/service" ]; then
+      INIT_SYS=runit
+      return 0
+    fi
+    if [ -x "$_dvi_sbin/init" ] || [ -d "$_dvi_etc/init.d" ]; then
+      INIT_SYS=sysvinit
+      return 0
+    fi
+  fi
+  return 1
+}
+
 # Detectar el init REAL para el bloque final de greetd. Void siempre usa
-# runit; en Gentoo se distingue entre OpenRC y systemd por el init activo.
+# runit; Gentoo distingue OpenRC/systemd; Devuan distingue los tres init.
 if [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
+elif [ "$FAMILIA" = "devuan" ]; then
+  detect_devuan_init || err "No se pudo identificar sysvinit, OpenRC o runit en Devuan. No se configurara el inicio de sesion."
+  [ "$INIT_SYS" != "systemd" ] || err "Devuan se ejecuta con systemd, que no es compatible con este instalador."
 elif [ -d /run/systemd/system ]; then INIT_SYS=systemd
 elif command -v rc-update >/dev/null 2>&1 || [ -x /sbin/rc-update ] || [ -x /usr/sbin/rc-update ]; then INIT_SYS=openrc
-elif [ "$FAMILIA" = "gentoo" ]; then
-  err "No detecte systemd ni OpenRC en Gentoo. No se puede configurar el inicio de sesion."
-else INIT_SYS=systemd
+else
+  err "No detecte un init compatible (${ID:-tu distro}). No se puede configurar el inicio de sesion."
 fi
 info "Init detectado: $INIT_SYS"
+
+# Detectar la sesion antes de configurar servicios: en runit, una sesion
+# abierta obliga a diferir tanto greetd como los servicios base.
+ON_TTY1=0
+CUR_TTY="$(tty 2>/dev/null || true)"
+case "$CUR_TTY" in */tty1) ON_TTY1=1 ;; esac
+IN_SESSION=0
+if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ] || [ -n "${XDG_SESSION_ID:-}" ] || \
+   [ -n "${XDG_SESSION_TYPE:-}" ] || [ -n "${DESKTOP_SESSION:-}" ] || \
+   [ -n "${XDG_CURRENT_DESKTOP:-}" ] || [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  IN_SESSION=1
+fi
+# Al ejecutar desde otra tty no heredamos necesariamente DISPLAY. Un gestor o un
+# compositor activo es una senal conservadora de sesion abierta: diferimos en
+# lugar de arriesgar matar la sesion de otra terminal.
+if [ "$IN_SESSION" -eq 0 ]; then
+  if ps -eo comm= 2>/dev/null | awk '
+    $1 == "greetd" || $1 == "lightdm" || $1 == "gdm" || $1 == "gdm3" ||
+    $1 == "sddm" || $1 == "Xorg" || $1 == "Xwayland" || $1 == "weston" ||
+    $1 == "sway" || $1 == "dwl" || $1 == "wayfire" || $1 == "hyprland" ||
+    $1 == "gnome-shell" || $1 == "plasmashell" || $1 == "cinnamon" ||
+    $1 == "xfce4-session" || $1 == "lxsession" || $1 == "lxqt-session" ||
+    $1 == "mate-session" || $1 == "kwin_wayland" || $1 == "mutter" { found=1 }
+    END { exit !found }
+  '; then
+    IN_SESSION=1
+  fi
+fi
+[ "$ON_TTY1" -eq 1 ] && IN_SESSION=1
+DEFERRED=0
+DEV_UAN_DEFERRED_SERVICES=""
+DEV_UAN_DEFERRED_DISABLE=""
+
 # ---------- wlroots: se busca en los repos de CADA distro ----------
 # dwl necesita la serie wlroots 0.20 (wlroots-0.20). En cada distro se busca
 # primero la 0.20.x mas reciente de sus repos (wlr_repo_check). Si no existe,
@@ -142,7 +313,7 @@ WLR_REPO_VER=""
 wlr_repo_check(){
   WLR_REPO_VER=""
   case "$FAMILIA" in
-    debian) WLR_REPO_VER="$(apt-cache policy "libwlroots-$WLR_SERIE-dev" 2>/dev/null | awk '/Candidat/{print $2; exit}')" ;;
+    debian|devuan) WLR_REPO_VER="$(apt-cache policy "libwlroots-$WLR_SERIE-dev" 2>/dev/null | awk '/Candidat|Candidate/{print $2; exit}')" ;;
     fedora) WLR_REPO_VER="$(dnf list --available wlroots-devel 2>/dev/null | awk '/^wlroots-devel\./{print $2; exit}')" ;;
     arch)   WLR_REPO_VER="$(pacman -Si "wlroots$WLR_SERIE" 2>/dev/null | awk -F': ' '/^Versi/{print $2; exit}')" ;;
     void)   WLR_REPO_VER="$(xbps-query -R "wlroots$WLR_SERIE-devel" -p pkgver 2>/dev/null | sed "s/^wlroots$WLR_SERIE-devel-//")" ;;
@@ -162,8 +333,8 @@ wlr_ultima_tag(){
         | sed -n "s|.*refs/tags/\(${WLR_SERIE}\.[0-9][0-9]*\)\$|\1|p" | sort -V | tail -n1)"
   printf '%s' "${_t:-0.20.2}"
 }
-if [ "$FAMILIA" = "debian" ]; then
-  [ -d /run/systemd/system ] || err "Este instalador necesita systemd (tu sistema no lo usa)."
+if [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
+  [ "$FAMILIA" = "devuan" ] || [ -d /run/systemd/system ] || err "Este instalador necesita systemd (tu sistema no lo usa)."
   info "Actualizando indice de APT..."
   sudo apt-get $APT_LOCK update -qq >/dev/null 2>&1 || warn "apt-get update reporto errores (revisa la red)"
 elif [ "$FAMILIA" = "gentoo" ]; then
@@ -233,6 +404,10 @@ if [ -n "$TZONE" ] && [ -f "/usr/share/zoneinfo/$TZONE" ]; then
       echo "TIMEZONE=\"$TZONE\"" | sudo tee -a /etc/rc.conf >/dev/null
     fi
     [ -d /etc/sv/chronyd ] && { sudo ln -sfn /etc/sv/chronyd /var/service/; sudo sv start chronyd >/dev/null 2>&1; }
+  elif [ "$FAMILIA" = "devuan" ]; then
+    # Debian/Devuan guardan la zona en /etc/timezone y /etc/localtime.
+    # El servicio chrony se habilita despues de instalar los paquetes.
+    printf '%s\n' "$TZONE" | sudo tee /etc/timezone >/dev/null
   elif [ "$INIT_SYS" = "openrc" ]; then
     # OpenRC lee /etc/localtime y /etc/timezone; timedatectl/systemctl no existen.
     printf '%s\n' "$TZONE" | sudo tee /etc/timezone >/dev/null
@@ -256,22 +431,1147 @@ apt_disponible(){
   [ -n "$_c" ] && [ "$_c" != "(ninguno)" ] && [ "$_c" != "(none)" ]
 }
 
+# En Devuan greetd incluye agreety. Si tuigreet no tiene candidato, todavía
+# podemos intentar greetd + agreety; en las demas distros se conserva el
+# comportamiento previo de no configurar greetd sin tuigreet.
+greeter_repo_available(){
+  apt_disponible tuigreet && return 0
+  [ "$FAMILIA" = "devuan" ] || return 1
+  apt_disponible greetd
+}
+
+# ---------- Servicios nativos de Devuan ----------
+
+# Durante una instalacion con sesion abierta, runit-services puede ejecutar
+# trigger_sv upgrade y reiniciar dbus, seatd o un gestor grafico. policy-rc.d
+# es el mecanismo que ese trigger consulta antes de enlazar o reiniciar; tambien
+# ayuda a invoke-rc.d con sysvinit/OpenRC. Se instala solo alrededor de APT y
+# se restaura en un subshell con trap.
+DEV_UAN_POLICY_ACTIVE=0
+DEV_UAN_POLICY_BACKUP=""
+
+devuan_policy_restore(){
+  [ "${DEV_UAN_POLICY_ACTIVE:-0}" -eq 1 ] || return 0
+  _dpr_policy="$DWL_DEVUAN_USR/sbin/policy-rc.d"
+  if [ -n "${DEV_UAN_POLICY_BACKUP:-}" ] && { [ -e "$DEV_UAN_POLICY_BACKUP" ] || [ -L "$DEV_UAN_POLICY_BACKUP" ]; }; then
+    # mv -f conserva el archivo original (incluido su modo y su symlink) y
+    # sustituye solamente nuestra politica temporal.
+    sudo mv -f "$DEV_UAN_POLICY_BACKUP" "$_dpr_policy" || {
+      warn "No se pudo restaurar $_dpr_policy; la copia esta en $DEV_UAN_POLICY_BACKUP"
+      return 1
+    }
+  else
+    sudo rm -f "$_dpr_policy" || return 1
+  fi
+  DEV_UAN_POLICY_ACTIVE=0
+  DEV_UAN_POLICY_BACKUP=""
+}
+
+devuan_policy_apt_cleanup(){
+  _dpc_status=$?
+  trap - 0 2 15
+  devuan_policy_restore || _dpc_status=1
+  exit "$_dpc_status"
+}
+
+devuan_policy_begin(){
+  _dpb_policy="$DWL_DEVUAN_USR/sbin/policy-rc.d"
+  DEV_UAN_POLICY_ACTIVE=0
+  DEV_UAN_POLICY_BACKUP=""
+  if [ -e "$_dpb_policy" ] || [ -L "$_dpb_policy" ]; then
+    [ -f "$_dpb_policy" ] || [ -L "$_dpb_policy" ] || {
+      warn "No se puede sustituir temporalmente la politica de servicios $_dpb_policy"
+      return 1
+    }
+    _dpb_backup="$_dpb_policy.dwl-install-backup.$$"
+    [ ! -e "$_dpb_backup" ] && [ ! -L "$_dpb_backup" ] || return 1
+    sudo cp -a "$_dpb_policy" "$_dpb_backup" || return 1
+    DEV_UAN_POLICY_BACKUP="$_dpb_backup"
+  fi
+  DEV_UAN_POLICY_ACTIVE=1
+  sudo rm -f "$_dpb_policy" 2>/dev/null || {
+    devuan_policy_restore
+    return 1
+  }
+  printf '%s\n' '#!/bin/sh' '# install-dwl: denegar arranques/reinicios solo durante APT' 'exit 101' | sudo tee "$_dpb_policy" >/dev/null || {
+    devuan_policy_restore
+    return 1
+  }
+  sudo chmod 755 "$_dpb_policy" || {
+    devuan_policy_restore
+    return 1
+  }
+}
+
+# Devuelve las lineas Inst, Remv, Purg o Purge de una simulacion APT que
+# instalan systemd como daemon,
+# su integracion con PAM/NSS o que cambian el init. libsystemd0 es solamente una
+# biblioteca y systemd-sysusers/systemd-tmpfiles (incluidas las variantes
+# standalone) son utilitarios para sistemas sin systemd; se permiten esas
+# excepciones, pero nunca se permite retirar el init activo o instalar uno
+# alternativo. Solo se acepta una actualizacion explicita del init ya activo;
+# una instalacion nueva de ese paquete tampoco se considera segura.
+devuan_apt_forbidden_packages(){
+  awk -v active="${INIT_SYS:-unknown}" '
+    function base_package(value) {
+      sub(/:.*/, "", value)
+      return value
+    }
+    function standalone_utility(pkg) {
+      return pkg == "libsystemd0" || pkg == "systemd-sysusers" ||
+        pkg == "systemd-tmpfiles" || pkg == "systemd-standalone-sysusers" ||
+        pkg == "systemd-standalone-tmpfiles"
+    }
+    function init_package(pkg) {
+      return pkg == "sysvinit-core" || pkg == "sysvinit" ||
+        pkg == "sysvinit-utils" || pkg == "sysv-rc" ||
+        pkg == "systemd-sysv" || pkg == "openrc" || pkg == "openrc-init" ||
+        pkg == "runit" || pkg == "runit-init" || pkg == "finit-sysv" ||
+        pkg == "init"
+    }
+    function active_init_package(pkg) {
+      if (active == "sysvinit")
+        return pkg == "sysvinit-core" || pkg == "sysvinit" ||
+          pkg == "sysvinit-utils" || pkg == "sysv-rc"
+      if (active == "openrc") return pkg == "openrc" || pkg == "openrc-init"
+      if (active == "runit") return pkg == "runit" || pkg == "runit-init"
+      return 0
+    }
+    {
+      if ($1 != "Inst" && $1 != "Remv" && $1 != "Purg" && $1 != "Purge") next
+      action = $1
+      pkg = base_package($2)
+      bad = 0
+      if (pkg ~ /^systemd/ || pkg ~ /^libsystemd/ ||
+          pkg == "libpam-systemd" || pkg == "libnss-systemd" || pkg == "udev") {
+        if (!standalone_utility(pkg)) bad = 1
+      }
+      if (init_package(pkg)) {
+        if (action != "Inst") bad = 1
+        else if (!active_init_package(pkg) || $3 !~ /^\[/ || $4 !~ /^\[/) bad = 1
+      }
+      if (bad) print
+    }
+  ' "$1"
+}
+
+devuan_apt_check_no_systemd(){
+  [ "$FAMILIA" = "devuan" ] || return 0
+  _dac_log="$(mktemp "${TMPDIR:-/tmp}/dwl-apt-systemd.XXXXXX")" || return 1
+  if ! sudo env DEBIAN_FRONTEND=noninteractive apt-get -s "$@" >"$_dac_log" 2>&1; then
+    warn "No se pudo simular APT; se cancela la transaccion para no arriesgar el init"
+    rm -f "$_dac_log"
+    return 1
+  fi
+  _dac_bad="$(devuan_apt_forbidden_packages "$_dac_log")" || {
+    warn "No se pudo analizar la simulacion de APT; se cancela la transaccion"
+    rm -f "$_dac_log"
+    return 1
+  }
+  if [ -n "$_dac_bad" ]; then
+    warn "APT intentaria instalar systemd o cambiar el init; se cancela la transaccion"
+    printf '%s\n' "$_dac_bad" >&2
+    rm -f "$_dac_log"
+    return 1
+  fi
+  rm -f "$_dac_log"
+  return 0
+}
+
+devuan_apt_install(){
+  if [ "$FAMILIA" = "devuan" ]; then
+    devuan_apt_check_no_systemd "$@" || return 1
+  fi
+  if [ "$FAMILIA" = "devuan" ] && [ "${IN_SESSION:-0}" -eq 1 ]; then
+    (
+      devuan_policy_begin || exit 1
+      trap 'devuan_policy_apt_cleanup' EXIT
+      trap 'exit 130' INT TERM
+      sudo env DEBIAN_FRONTEND=noninteractive apt-get "$@"
+    )
+  else
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get "$@"
+  fi
+}
+
+# Estas funciones solo se llaman cuando FAMILIA=devuan. No instalan OpenRC ni
+# runit y no cambian /sbin/init: operan sobre el init que ya esta activo.
+# Las rutas prefijadas se usan unicamente para las pruebas con un root temporal.
+DWL_DEVUAN_ETC=${DWL_DEVUAN_ETC:-/etc}
+DWL_DEVUAN_VAR=${DWL_DEVUAN_VAR:-/var}
+DWL_DEVUAN_USR=${DWL_DEVUAN_USR:-/usr}
+DWL_DEVUAN_LOCAL=${DWL_DEVUAN_LOCAL:-/usr/local}
+DWL_DEVUAN_RUN=${DWL_DEVUAN_RUN:-/run}
+DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
+
+devuan_defer_service(){
+  case " $DEV_UAN_DEFERRED_SERVICES " in
+    *" $1 "*) ;;
+    *) DEV_UAN_DEFERRED_SERVICES="${DEV_UAN_DEFERRED_SERVICES:+$DEV_UAN_DEFERRED_SERVICES }$1" ;;
+  esac
+}
+
+devuan_defer_disable(){
+  case " $DEV_UAN_DEFERRED_DISABLE " in
+    *" $1 "*) ;;
+    *) DEV_UAN_DEFERRED_DISABLE="${DEV_UAN_DEFERRED_DISABLE:+$DEV_UAN_DEFERRED_DISABLE }$1" ;;
+  esac
+}
+
+# Desactiva solo los enlaces SysV para la emulacion de runit; no detiene nada.
+devuan_disable_sysv_boot(){
+  [ -x "$DWL_DEVUAN_ETC/init.d/$1" ] || return 0
+  _dds_update_rc="$(devuan_find_binary update-rc.d 2>/dev/null)" || return 0
+  sudo "$_dds_update_rc" "$1" disable >/dev/null 2>&1 || true
+}
+
+devuan_find_binary(){
+  _dfb_name="$1"
+  _dfb_path="$(command -v "$_dfb_name" 2>/dev/null)" || _dfb_path=""
+  case "$_dfb_path" in
+    /*) printf '%s\n' "$_dfb_path"; return 0 ;;
+  esac
+  for _dfb_dir in "$DWL_DEVUAN_USR/sbin" "$DWL_DEVUAN_USR/bin" "$DWL_DEVUAN_SBIN" /bin "$DWL_DEVUAN_LOCAL/sbin" "$DWL_DEVUAN_LOCAL/bin"; do
+    if [ -x "$_dfb_dir/$_dfb_name" ]; then printf '%s\n' "$_dfb_dir/$_dfb_name"; return 0; fi
+  done
+  return 1
+}
+
+# El directorio que runsvdir esta supervisando ahora. No se usa el runlevel
+# default como sustituto: enlazar aqui durante una sesion podria arrancar un DM.
+devuan_runit_sv(){
+  _drsv_bin="$(devuan_find_binary sv 2>/dev/null)" || return 1
+  sudo "$_drsv_bin" "$@"
+}
+
+devuan_runit_active_dir(){
+  # runit-init usa SVDIR=/etc/service y runsvchdir lo enlaza al runlevel
+  # activo. Resolver el symlink evita confundir default con el runlevel real.
+  if [ -d "$DWL_DEVUAN_ETC/service" ]; then
+    _dra_resolved="$(readlink -f "$DWL_DEVUAN_ETC/service" 2>/dev/null)"
+    if [ -n "$_dra_resolved" ] && [ -d "$_dra_resolved" ]; then
+      printf '%s\n' "$_dra_resolved"
+    else
+      printf '%s\n' "$DWL_DEVUAN_ETC/service"
+    fi
+    return 0
+  fi
+  for _dra_dir in "$DWL_DEVUAN_VAR/service" "$DWL_DEVUAN_RUN/service" "$DWL_DEVUAN_ETC/runit/runsvdir/current"; do
+    if [ -d "$_dra_dir" ]; then printf '%s\n' "$_dra_dir"; return 0; fi
+  done
+  return 1
+}
+
+# Directorio que se usara en el proximo arranque (Debian/runit-init).
+devuan_runit_default_dir(){
+  _drd_level=default
+  if [ -r "$DWL_DEVUAN_ETC/runit/default.runsvdir" ]; then
+    _drd_level="$(cat "$DWL_DEVUAN_ETC/runit/default.runsvdir" 2>/dev/null)"
+  fi
+  case "$_drd_level" in ''|*/*|*..*) _drd_level=default ;; esac
+  if [ -d "$DWL_DEVUAN_ETC/runit/runsvdir/$_drd_level" ]; then
+    printf '%s\n' "$DWL_DEVUAN_ETC/runit/runsvdir/$_drd_level"
+    return 0
+  fi
+  for _drd_dir in "$DWL_DEVUAN_ETC/runit/runsvdir/default" "$DWL_DEVUAN_ETC/service" "$DWL_DEVUAN_VAR/service"; do
+    if [ -d "$_drd_dir" ]; then printf '%s\n' "$_drd_dir"; return 0; fi
+  done
+  devuan_runit_active_dir
+}
+
+# DEV_UAN_SVC_DIR queda con el directorio que contiene el script run.
+devuan_runit_find(){
+  DEV_UAN_SVC_DIR=""
+  for _drf_dir in "$DWL_DEVUAN_ETC/sv/$1" "$DWL_DEVUAN_USR/share/runit/sv.current/$1" "$DWL_DEVUAN_USR/share/runit/sv.now/$1" "$DWL_DEVUAN_USR/share/runit/sv.src/$1" "$DWL_DEVUAN_USR/share/runit/sv/$1" "$DWL_DEVUAN_USR/lib/runit/sv/$1"; do
+    if [ -f "$_drf_dir/run" ]; then DEV_UAN_SVC_DIR="$_drf_dir"; return 0; fi
+  done
+  _drf_active="$(devuan_runit_active_dir 2>/dev/null)" || _drf_active=""
+  _drf_default="$(devuan_runit_default_dir 2>/dev/null)" || _drf_default=""
+  for _drf_base in "$_drf_active" "$_drf_default"; do
+    [ -n "$_drf_base" ] || continue
+    _drf_link="$_drf_base/$1"
+    [ -L "$_drf_link" ] || continue
+    _drf_target="$(readlink -f "$_drf_link" 2>/dev/null)"
+    if [ -n "$_drf_target" ] && [ -f "$_drf_target/run" ]; then
+      DEV_UAN_SVC_DIR="$_drf_target"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Materializa una definicion de runit-services en /etc/sv sin modificar el
+# paquete. cpsv se invoca con 'a SERVICE' (no con el nombre suelto).
+devuan_runit_prepare(){
+  devuan_runit_find "$1" || return 1
+  _drp_name="$1"
+  _drp_dir="$DEV_UAN_SVC_DIR"
+  case "$_drp_dir" in
+    "$DWL_DEVUAN_ETC/sv/"*) return 0 ;;
+  esac
+  if [ ! -d "$DWL_DEVUAN_ETC/sv/$_drp_name" ]; then
+    sudo mkdir -p "$DWL_DEVUAN_ETC/sv" || return 1
+    case "$_drp_dir" in
+      "$DWL_DEVUAN_USR/share/runit/sv.current/"*|"$DWL_DEVUAN_USR/share/runit/sv.now/"*)
+        # sv.current/sv.now ya son copias materializadas por runit-services.
+        sudo cp -a "$_drp_dir" "$DWL_DEVUAN_ETC/sv/$_drp_name" || return 1
+        sudo rm -rf "$DWL_DEVUAN_ETC/sv/$_drp_name/supervise" "$DWL_DEVUAN_ETC/sv/$_drp_name/log/supervise" 2>/dev/null || true
+        ;;
+      *)
+        _drp_source="$DWL_DEVUAN_USR/share/runit/sv.src"
+        [ -d "$_drp_source/$_drp_name" ] || _drp_source="$DWL_DEVUAN_USR/share/runit/sv"
+        _drp_cpsv="$(devuan_find_binary cpsv 2>/dev/null)" || _drp_cpsv=""
+        if [ -n "$_drp_cpsv" ]; then
+          sudo env CPSV_SOURCE="$_drp_source" CPSV_DEST="$DWL_DEVUAN_ETC/sv" "$_drp_cpsv" a "$_drp_name" >/dev/null 2>&1 || return 1
+        else
+          # No copiar plantillas con ##bin## o invoke-run sin materializar.
+          return 1
+        fi
+        ;;
+    esac
+  fi
+  devuan_runit_find "$_drp_name" || return 1
+  [ "$DEV_UAN_SVC_DIR" = "$DWL_DEVUAN_ETC/sv/$_drp_name" ]
+}
+
+# Enlaza un servicio ya materializado. No se llama desde modo diferido.
+devuan_runit_enable(){
+  devuan_runit_prepare "$1" || return 1
+  _dre_name="$1"
+  _dre_dir="$DEV_UAN_SVC_DIR"
+  _dre_default="$(devuan_runit_default_dir)" || return 1
+  _dre_active="$(devuan_runit_active_dir 2>/dev/null)" || _dre_active=""
+  [ -d "$_dre_dir" ] && [ -d "$_dre_default" ] || return 1
+  for _dre_base in "$_dre_default" "$_dre_active"; do
+    [ -n "$_dre_base" ] && [ -d "$_dre_base" ] || continue
+    if [ -e "$_dre_base/$_dre_name" ] && [ ! -L "$_dre_base/$_dre_name" ]; then
+      warn "No se reemplaza el directorio no simbólicamente enlazado $_dre_base/$_dre_name"
+      return 1
+    fi
+    sudo rm -f "$_dre_base/.$_dre_name" 2>/dev/null || true
+    sudo ln -sfn "$_dre_dir" "$_dre_base/$_dre_name" || return 1
+  done
+  sudo rm -f "$_dre_dir/down" || return 1
+}
+
+# Desactivacion inmediata, usada solo fuera de una sesion grafica.
+devuan_runit_disable(){
+  _drd_name="$1"
+  # Fuera de una sesion grafica, evita dejar la instancia SysV corriendo junto
+  # a la nueva instancia runit. En sesion activa se usa devuan_defer_disable.
+  if [ -x "$DWL_DEVUAN_ETC/init.d/$_drd_name" ]; then
+    devuan_sysv_service "$_drd_name" stop >/dev/null 2>&1 || true
+  fi
+  _drd_dir=""
+  if devuan_runit_find "$_drd_name"; then _drd_dir="$DEV_UAN_SVC_DIR"; fi
+  _drd_default="$(devuan_runit_default_dir 2>/dev/null)" || _drd_default=""
+  _drd_active="$(devuan_runit_active_dir 2>/dev/null)" || _drd_active=""
+  if [ -n "$_drd_active" ] && [ -L "$_drd_active/$_drd_name" ]; then
+    devuan_runit_sv down "$_drd_active/$_drd_name" >/dev/null 2>&1 || true
+  fi
+  for _drd_base in "$_drd_default" "$_drd_active"; do
+    [ -n "$_drd_base" ] || continue
+    if [ -L "$_drd_base/$_drd_name" ]; then sudo rm -f "$_drd_base/$_drd_name"; fi
+  done
+  if [ -n "$_drd_dir" ] && [ -d "$_drd_dir" ]; then
+    sudo touch "$_drd_dir/down" 2>/dev/null || true
+    if [ -n "$_drd_default" ] && [ -d "$_drd_default" ]; then
+      if [ ! -e "$_drd_default/.$_drd_name" ] || [ -L "$_drd_default/.$_drd_name" ]; then
+        sudo ln -sfn "$_drd_dir" "$_drd_default/.$_drd_name" 2>/dev/null || true
+      fi
+    fi
+  fi
+  return 0
+}
+
+devuan_runit_start(){
+  _drs_active="$(devuan_runit_active_dir 2>/dev/null)" || return 1
+  [ -e "$_drs_active/$1" ] || return 1
+  devuan_runit_sv start "$_drs_active/$1" >/dev/null 2>&1
+}
+
+devuan_runit_restart(){
+  _drr_active="$(devuan_runit_active_dir 2>/dev/null)" || return 1
+  [ -e "$_drr_active/$1" ] || return 1
+  devuan_runit_sv restart "$_drr_active/$1" >/dev/null 2>&1 || devuan_runit_start "$1"
+}
+
+devuan_runit_status(){
+  _drs_active="$(devuan_runit_active_dir 2>/dev/null)" || return 1
+  [ -e "$_drs_active/$1" ] || return 1
+  devuan_runit_sv status "$_drs_active/$1"
+}
+
+devuan_runit_stop(){
+  _drt_active="$(devuan_runit_active_dir 2>/dev/null)" || return 1
+  [ -e "$_drt_active/$1" ] || return 1
+  devuan_runit_sv down "$_drt_active/$1" >/dev/null 2>&1
+}
+
+devuan_sysv_service(){
+  _dss_path="$(devuan_find_binary service 2>/dev/null)" || _dss_path=""
+  if [ -n "$_dss_path" ]; then
+    sudo "$_dss_path" "$1" "$2"
+  else
+    sudo "$DWL_DEVUAN_ETC/init.d/$1" "$2"
+  fi
+}
+
+devuan_runit_enable_now(){
+  # No arrancar dos veces el mismo daemon durante la transicion SysV -> runit.
+  if [ -x "$DWL_DEVUAN_ETC/init.d/$1" ]; then
+    devuan_sysv_service "$1" stop >/dev/null 2>&1 || true
+  fi
+  devuan_runit_enable "$1" && devuan_runit_start "$1"
+}
+
+# El script SysV de greetd de Debian no siempre implementa status.
+devuan_sysv_status(){
+  _dsv_service="$(devuan_find_binary service 2>/dev/null)" || _dsv_service=""
+  if [ -n "$_dsv_service" ] && sudo "$_dsv_service" "$1" status >/dev/null 2>&1; then
+    return 0
+  fi
+  [ "$1" = "greetd" ] || return 1
+  _dsv_pgrep="$(devuan_find_binary pgrep 2>/dev/null)" || return 1
+  "$_dsv_pgrep" -x greetd >/dev/null 2>&1
+}
+
+devuan_service_available(){
+  case "$INIT_SYS" in
+    sysvinit|openrc) [ -x "$DWL_DEVUAN_ETC/init.d/$1" ] ;;
+    runit) devuan_runit_find "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+# action: enable, disable, enable-now, start, stop, restart o status.
+devuan_service_control(){
+  _dsc_svc="$1"
+  _dsc_action="$2"
+  case "$INIT_SYS" in
+    sysvinit)
+      [ -x "$DWL_DEVUAN_ETC/init.d/$_dsc_svc" ] || return 1
+      case "$_dsc_action" in
+        enable|disable|enable-now)
+          _dsc_update_rc="$(devuan_find_binary update-rc.d 2>/dev/null)" || return 1
+          ;;
+      esac
+      case "$_dsc_action" in
+        enable)
+          sudo "$_dsc_update_rc" "$_dsc_svc" defaults >/dev/null 2>&1 && \
+            sudo "$_dsc_update_rc" "$_dsc_svc" enable >/dev/null 2>&1
+          ;;
+        disable) sudo "$_dsc_update_rc" "$_dsc_svc" disable ;;
+        enable-now)
+          sudo "$_dsc_update_rc" "$_dsc_svc" defaults >/dev/null 2>&1 && \
+            sudo "$_dsc_update_rc" "$_dsc_svc" enable >/dev/null 2>&1 && \
+            devuan_sysv_service "$_dsc_svc" start
+          ;;
+        start|stop|restart) devuan_sysv_service "$_dsc_svc" "$_dsc_action" ;;
+        status) devuan_sysv_status "$_dsc_svc" ;;
+        *) return 1 ;;
+      esac
+      ;;
+    openrc)
+      [ -x "$DWL_DEVUAN_ETC/init.d/$_dsc_svc" ] || return 1
+      case "$_dsc_action" in
+        enable|disable|enable-now) _dsc_rc_update="$(devuan_find_binary rc-update 2>/dev/null)" || return 1 ;;
+        start|stop|restart|status) _dsc_rc_service="$(devuan_find_binary rc-service 2>/dev/null)" || return 1 ;;
+      esac
+      case "$_dsc_action" in
+        enable)
+          if ! sudo "$_dsc_rc_update" add "$_dsc_svc" default >/dev/null 2>&1; then
+            sudo "$_dsc_rc_update" show default 2>/dev/null | grep -Eq "[[:space:]]$_dsc_svc([[:space:]]|$)"
+          fi
+          ;;
+        disable) sudo "$_dsc_rc_update" del "$_dsc_svc" default >/dev/null 2>&1 ;;
+        enable-now)
+          devuan_service_control "$_dsc_svc" enable && devuan_service_control "$_dsc_svc" start
+          ;;
+        start|stop|restart) sudo "$_dsc_rc_service" "$_dsc_svc" "$_dsc_action" >/dev/null 2>&1 ;;
+        status) sudo "$_dsc_rc_service" "$_dsc_svc" status ;;
+        *) return 1 ;;
+      esac
+      ;;
+    runit)
+      case "$_dsc_action" in
+        enable) devuan_runit_enable "$_dsc_svc" ;;
+        disable) devuan_runit_disable "$_dsc_svc" ;;
+        enable-now) devuan_runit_enable_now "$_dsc_svc" ;;
+        start) devuan_runit_start "$_dsc_svc" ;;
+        stop) devuan_runit_stop "$_dsc_svc" ;;
+        restart) devuan_runit_restart "$_dsc_svc" ;;
+        status) devuan_runit_status "$_dsc_svc" ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# Crea solo servicios base minimos si runit-services no los materializo.
+devuan_create_runit_service(){
+  _dcr_name="$1"
+  # Estas plantillas son de emergencia y deben arrancar en primer plano.
+  # El llamador diferido solo las crea cuando no hay un enlace activo que
+  # podría activarlas; con sesion abierta nunca se enlazan ni arrancan aquí.
+  if [ -f "$DWL_DEVUAN_ETC/sv/$_dcr_name/run" ]; then return 0; fi
+  _dcr_bin=""; _dcr_args=""
+  case "$_dcr_name" in
+    dbus)
+      _dcr_bin="$(devuan_find_binary dbus-daemon 2>/dev/null)" || return 1
+      _dcr_args="--system --nofork"
+      ;;
+    seatd)
+      _dcr_bin="$(devuan_find_binary seatd 2>/dev/null)" || return 1
+      _dcr_args="-g video"
+      ;;
+    chronyd|chrony)
+      _dcr_bin="$(devuan_find_binary "$_dcr_name" 2>/dev/null)" || _dcr_bin="$(devuan_find_binary chronyd 2>/dev/null)" || return 1
+      _dcr_args="-n"
+      ;;
+    *) return 1 ;;
+  esac
+  [ -n "$_dcr_bin" ] && [ -x "$_dcr_bin" ] || return 1
+  sudo mkdir -p "$DWL_DEVUAN_ETC/sv/$_dcr_name" || return 1
+  case "$_dcr_name" in
+    dbus)
+      sudo tee "$DWL_DEVUAN_ETC/sv/$_dcr_name/run" >/dev/null <<EOF
+#!/bin/sh
+# install-dwl: servicio runit minimo para dbus
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+[ -d $DWL_DEVUAN_RUN/dbus ] || mkdir -p $DWL_DEVUAN_RUN/dbus
+if [ -x $DWL_DEVUAN_USR/bin/dbus-uuidgen ]; then $DWL_DEVUAN_USR/bin/dbus-uuidgen --ensure; fi
+exec $_dcr_bin $_dcr_args
+EOF
+      ;;
+    seatd)
+      sudo tee "$DWL_DEVUAN_ETC/sv/$_dcr_name/run" >/dev/null <<EOF
+#!/bin/sh
+# install-dwl: servicio runit minimo para seatd
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+DAEMON_ARGS="-g video"
+[ -r $DWL_DEVUAN_ETC/default/seatd ] && . $DWL_DEVUAN_ETC/default/seatd
+exec $_dcr_bin \$DAEMON_ARGS
+EOF
+      ;;
+    chronyd|chrony)
+      sudo tee "$DWL_DEVUAN_ETC/sv/$_dcr_name/run" >/dev/null <<EOF
+#!/bin/sh
+# install-dwl: servicio runit minimo para chrony
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+DAEMON_OPTS=""
+[ -r $DWL_DEVUAN_ETC/default/chrony ] && . $DWL_DEVUAN_ETC/default/chrony
+exec $_dcr_bin -n \$DAEMON_OPTS
+EOF
+      ;;
+  esac
+  sudo chmod 755 "$DWL_DEVUAN_ETC/sv/$_dcr_name/run"
+}
+
+devuan_prepare_runit_service(){
+  devuan_runit_prepare "$1" && return 0
+  devuan_create_runit_service "$1" || return 1
+  devuan_runit_prepare "$1"
+}
+
+# Prepara una definicion sin activarla. Si el servicio ya esta enlazado en el
+# runsvdir activo, solo se conserva y se difiere; nunca se crea un run nuevo
+# debajo de un enlace que runsv podria estar usando.
+devuan_prepare_runit_service_deferred(){
+  _dprd_name="$1"
+  _dprd_active="$(devuan_runit_active_dir 2>/dev/null)" || _dprd_active=""
+  if [ -n "$_dprd_active" ] && { [ -e "$_dprd_active/$_dprd_name" ] || [ -L "$_dprd_active/$_dprd_name" ]; }; then
+    if [ -f "$_dprd_active/$_dprd_name/run" ]; then
+      DEV_UAN_SVC_DIR="$_dprd_active/$_dprd_name"
+      return 0
+    fi
+    devuan_runit_find "$_dprd_name" || {
+      warn "No se puede diferir $_dprd_name: el enlace activo no tiene un run valido"
+      return 1
+    }
+    return 0
+  fi
+  devuan_prepare_runit_service "$_dprd_name"
+}
+
+devuan_set_key(){
+  _dsk_file="$1"; _dsk_key="$2"; _dsk_value="$3"
+  sudo mkdir -p "${_dsk_file%/*}" || return 1
+  if grep -q "^[[:space:]]*$_dsk_key[[:space:]]*=" "$_dsk_file" 2>/dev/null; then
+    sudo sed -i "s|^[[:space:]]*$_dsk_key[[:space:]]*=.*|$_dsk_key=\"$_dsk_value\"|" "$_dsk_file"
+  else
+    printf '%s="%s"\n' "$_dsk_key" "$_dsk_value" | sudo tee -a "$_dsk_file" >/dev/null
+  fi
+}
+
+devuan_configure_keyboard(){
+  # XKB usa 'latam', no el nombre de consola 'la-latin1'.
+  devuan_set_key "$DWL_DEVUAN_ETC/default/keyboard" XKBLAYOUT "$KB_LAYOUT" || return 1
+  if [ "$INIT_SYS" = "openrc" ] && { [ -f "$DWL_DEVUAN_ETC/conf.d/keymaps" ] || [ -x "$DWL_DEVUAN_ETC/init.d/keymaps" ]; }; then
+    devuan_set_key "$DWL_DEVUAN_ETC/conf.d/keymaps" keymap "$KB_CONSOLE" || return 1
+  fi
+  _dk_setupcon="$(devuan_find_binary setupcon 2>/dev/null)" || _dk_setupcon=""
+  if [ -n "$_dk_setupcon" ]; then
+    sudo "$_dk_setupcon" >/dev/null 2>&1 || warn "setupcon no pudo aplicar el keymap; se aplicara al reiniciar"
+  else
+    warn "setupcon no esta instalado: el keymap se cargara al reiniciar"
+  fi
+  # No hay loadkeys ni vconsole.conf aqui: setupcon es el mecanismo nativo.
+}
+
+devuan_enable_base_services(){
+  for _deb_svc in dbus seatd; do
+    if [ "$INIT_SYS" = "runit" ]; then
+      devuan_prepare_runit_service_deferred "$_deb_svc" >/dev/null 2>&1 || {
+        warn "No se pudo preparar el servicio runit $_deb_svc"
+        continue
+      }
+    fi
+    if devuan_service_available "$_deb_svc"; then
+      if [ "${IN_SESSION:-0}" -eq 1 ]; then
+        if [ "$INIT_SYS" = "runit" ]; then
+          devuan_defer_service "$_deb_svc"
+        else
+          # Cambiar los enlaces no detiene el servicio ni la sesion actual.
+          devuan_service_control "$_deb_svc" enable >/dev/null 2>&1 || warn "No se pudo habilitar $_deb_svc para el proximo boot"
+        fi
+      elif devuan_service_control "$_deb_svc" enable-now; then
+        ok "Servicio Devuan ($INIT_SYS) configurado: $_deb_svc"
+      else
+        warn "No se pudo habilitar/arrancar $_deb_svc con $INIT_SYS"
+      fi
+    else
+      warn "No existe el servicio $_deb_svc para $INIT_SYS"
+    fi
+  done
+
+  _deb_chrony=""
+  for _deb_svc in chronyd chrony; do
+    if [ "$INIT_SYS" = "runit" ]; then
+      devuan_prepare_runit_service_deferred "$_deb_svc" >/dev/null 2>&1 || continue
+    fi
+    if devuan_service_available "$_deb_svc"; then _deb_chrony="$_deb_svc"; break; fi
+  done
+  if [ -n "$_deb_chrony" ]; then
+    if [ "${IN_SESSION:-0}" -eq 1 ]; then
+      if [ "$INIT_SYS" = "runit" ]; then
+        devuan_defer_service "$_deb_chrony"
+      else
+        devuan_service_control "$_deb_chrony" enable >/dev/null 2>&1 || true
+      fi
+    else
+      devuan_service_control "$_deb_chrony" enable-now >/dev/null 2>&1 \
+        || warn "No se pudo habilitar/arrancar $_deb_chrony con $INIT_SYS"
+    fi
+  else
+    warn "No se encontro el servicio chrony/chronyd para $INIT_SYS"
+  fi
+}
+
+devuan_write_greetd_sysv(){
+  _dws_init="$DWL_DEVUAN_ETC/init.d/greetd"
+  _dws_daemon=""
+  _dws_daemon="$(sed -n 's/^[[:space:]]*DAEMON=//p' "$_dws_init" 2>/dev/null | head -n1 | tr -d '"')"
+  if [ -n "$_dws_daemon" ] && [ -x "$_dws_daemon" ]; then GREETD_BIN="$_dws_daemon"; fi
+  # Conserva el script nativo. Algunos usan init-d-script u otros helpers y
+  # no declaran DAEMON: no se debe sobrescribir sin conocer su daemon real.
+  if [ -f "$_dws_init" ] && ! grep -q '^# install-dwl:' "$_dws_init" 2>/dev/null; then
+    sudo mkdir -p "$DWL_DEVUAN_ETC/X11" || return 1
+    printf '%s\n' "$GREETD_BIN" | sudo tee "$DWL_DEVUAN_ETC/X11/default-display-manager" >/dev/null || return 1
+    return 0
+  fi
+  if [ ! -f "$_dws_init" ] || [ -z "$_dws_daemon" ] || [ ! -x "$_dws_daemon" ]; then
+    sudo mkdir -p "$DWL_DEVUAN_ETC/init.d" || return 1
+    sudo tee "$_dws_init" >/dev/null <<EOF
+#!/bin/sh
+# install-dwl: servicio SysV para greetd
+### BEGIN INIT INFO
+# Provides:          greetd
+# Required-Start:    \$local_fs \$remote_fs
+# Required-Stop:     \$local_fs \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: greetd login manager
+### END INIT INFO
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+DAEMON="$GREETD_BIN"
+PIDFILE=$DWL_DEVUAN_RUN/greetd.pid
+NAME=greetd
+[ -x "\$DAEMON" ] || exit 0
+. /lib/lsb/init-functions
+case "\$1" in
+  start)
+    log_daemon_msg "Starting greetd" "greetd"
+    start-stop-daemon --start --quiet --background --make-pidfile --pidfile "\$PIDFILE" --startas "\$DAEMON" -- -c $DWL_DEVUAN_ETC/greetd/config.toml
+    log_end_msg \$?
+    ;;
+  stop)
+    log_daemon_msg "Stopping greetd" "greetd"
+    start-stop-daemon --stop --quiet --retry=TERM/10/KILL/5 --pidfile "\$PIDFILE" --exec "\$DAEMON"
+    _rc=\$?
+    rm -f "\$PIDFILE"
+    log_end_msg \$_rc
+    ;;
+  restart|force-reload)
+    \$0 stop
+    \$0 start
+    ;;
+  status)
+    status_of_proc -p "\$PIDFILE" "\$DAEMON" "\$NAME"
+    ;;
+  *)
+    echo "Usage: \$0 {start|stop|restart|force-reload|status}"
+    exit 3
+    ;;
+esac
+EOF
+    sudo chmod 755 "$_dws_init" || return 1
+  fi
+  sudo mkdir -p "$DWL_DEVUAN_ETC/X11" || return 1
+  printf '%s\n' "$GREETD_BIN" | sudo tee "$DWL_DEVUAN_ETC/X11/default-display-manager" >/dev/null || return 1
+}
+
+devuan_write_greetd_openrc(){
+  _dwgo_run="$(devuan_find_binary openrc-run 2>/dev/null)" || return 1
+  _dwgo_init="$DWL_DEVUAN_ETC/init.d/greetd"
+  # Si el paquete ya proporciona openrc-run, es preferible conservarlo. El
+  # backup SysV se mantiene aparte y no se ejecuta como servicio OpenRC.
+  if [ -f "$_dwgo_init" ] && ! grep -q '^# install-dwl:' "$_dwgo_init" 2>/dev/null; then
+    if grep -q 'openrc-run' "$_dwgo_init" 2>/dev/null; then
+      return 0
+    fi
+    if [ ! -e "$_dwgo_init.pre-dwl" ]; then sudo cp -a "$_dwgo_init" "$_dwgo_init.pre-dwl" || return 1; fi
+  fi
+  sudo mkdir -p "$DWL_DEVUAN_ETC/init.d" || return 1
+  sudo tee "$_dwgo_init" >/dev/null <<EOF
+#!$_dwgo_run
+# install-dwl: servicio OpenRC para greetd
+description="greetd login manager"
+supervisor=supervise-daemon
+command="$GREETD_BIN"
+command_args_foreground="-c $DWL_DEVUAN_ETC/greetd/config.toml"
+pidfile="$DWL_DEVUAN_RUN/greetd.pid"
+output_log="$DWL_DEVUAN_VAR/log/greetd.out.log"
+error_log="$DWL_DEVUAN_VAR/log/greetd.err.log"
+
+depend() {
+  after dbus seatd
+}
+EOF
+  sudo chmod 755 "$_dwgo_init"
+}
+
+devuan_write_greetd_runit(){
+  _dwr_svdir="$DWL_DEVUAN_ETC/sv/greetd"
+  _dwr_svlogd="$(devuan_find_binary svlogd 2>/dev/null)" || _dwr_svlogd=""
+  sudo mkdir -p "$_dwr_svdir" || return 1
+  if [ -f "$_dwr_svdir/run" ] && ! grep -q '^# install-dwl:' "$_dwr_svdir/run" 2>/dev/null; then
+    # Una definicion nativa puede ser la que runsv esta usando. Se conserva
+    # completa (incluido su logging) en lugar de reescribirla con una plantilla.
+    DEV_UAN_SVC_DIR="$_dwr_svdir"
+    return 0
+  fi
+  # No se toca 'down' ni se enlaza aqui: el llamador decide si es diferido.
+  sudo tee "$_dwr_svdir/run" >/dev/null <<RUN
+#!/bin/sh
+# install-dwl: greetd debe correr como root para VTs y PAM
+exec $GREETD_BIN -c $DWL_DEVUAN_ETC/greetd/config.toml 2>&1
+RUN
+  sudo chmod 755 "$_dwr_svdir/run" || return 1
+  if [ -n "$_dwr_svlogd" ]; then
+    sudo mkdir -p "$_dwr_svdir/log" "$DWL_DEVUAN_VAR/log/greetd" || return 1
+    if [ ! -f "$_dwr_svdir/log/run" ]; then
+      sudo tee "$_dwr_svdir/log/run" >/dev/null <<LOG
+#!/bin/sh
+# install-dwl: log de greetd
+mkdir -p $DWL_DEVUAN_VAR/log/greetd
+exec $_dwr_svlogd -tt $DWL_DEVUAN_VAR/log/greetd
+LOG
+      sudo chmod 755 "$_dwr_svdir/log/run"
+    fi
+  fi
+}
+
+# Desactiva solo tty1; tty2..tty6 conservan su agetty/getty.
+devuan_disable_tty1(){
+  _ddt_stop="$1"
+  case "$INIT_SYS" in
+    sysvinit|openrc)
+      if [ -f "$DWL_DEVUAN_ETC/inittab" ]; then
+        sudo sed -i '/^[[:space:]]*[^#].*tty1/s|^|# install-dwl: |' "$DWL_DEVUAN_ETC/inittab"
+      fi
+      if [ "$INIT_SYS" = "openrc" ]; then
+        _ddt_rc_update="$(devuan_find_binary rc-update 2>/dev/null)" || _ddt_rc_update=""
+        _ddt_rc_service="$(devuan_find_binary rc-service 2>/dev/null)" || _ddt_rc_service=""
+        if [ -n "$_ddt_rc_update" ]; then
+          sudo "$_ddt_rc_update" del agetty.tty1 default >/dev/null 2>&1 || true
+          sudo "$_ddt_rc_update" del getty.tty1 default >/dev/null 2>&1 || true
+        fi
+        if [ "$_ddt_stop" = "1" ] && [ -n "$_ddt_rc_service" ]; then
+          sudo "$_ddt_rc_service" agetty.tty1 stop >/dev/null 2>&1 || true
+          sudo "$_ddt_rc_service" getty.tty1 stop >/dev/null 2>&1 || true
+        fi
+      elif [ "$_ddt_stop" = "1" ]; then
+        _ddt_pkill="$(devuan_find_binary pkill 2>/dev/null)" || _ddt_pkill=""
+        [ -z "$_ddt_pkill" ] || sudo "$_ddt_pkill" -f '[g]etty.*tty1' >/dev/null 2>&1 || true
+      fi
+      ;;
+    runit)
+      for _ddt_svc in agetty-tty1 getty-tty1 agetty.tty1; do
+        if [ "$_ddt_stop" = "1" ]; then
+          devuan_runit_disable "$_ddt_svc"
+          devuan_disable_sysv_boot "$_ddt_svc"
+        else
+          # En sesion activa no se toca nada: el helper diferido y sus
+          # overrides se instalan despues de validar todo el gancho.
+          devuan_defer_disable "$_ddt_svc"
+        fi
+      done
+      ;;
+  esac
+}
+
+# Comprueba la capacidad que el modo diferido necesita de runit. Una version
+# antigua puede no reconocer override-sysv.d; en ese caso no debe crearse el
+# gancho, porque la emulacion SysV podria ejecutar los servicios antes que el.
+devuan_runit_sysv_overrides_supported(){
+  _drso_dirs="$DWL_DEVUAN_USR/lib/runit $DWL_DEVUAN_USR/share/runit"
+  if [ "$DWL_DEVUAN_USR" = "/usr" ]; then
+    _drso_dirs="$_drso_dirs /lib/runit /usr/lib/runit"
+  fi
+  _drso_script=""
+  for _drso_dir in $_drso_dirs; do
+    if [ -r "$_drso_dir/run_sysv_scripts" ]; then
+      _drso_script="$_drso_dir/run_sysv_scripts"
+      break
+    fi
+  done
+  [ -n "$_drso_script" ] || return 1
+  grep -q 'override-sysv.d' "$_drso_script"
+}
+
+# Helper de boot: solo enlaces y archivos down. No ejecuta sv, trigger_sv,
+# rc-service, systemctl ni reinicia servicios durante la sesion actual. Al
+# instalarlo tambien se bloquean los scripts SysV de esos servicios con los
+# overrides oficiales de runit, para que la emulacion no los active por su cuenta.
+devuan_install_runit_deferred(){
+  (
+    _dirdef_created_blocks=""
+    _dirdef_cleanup(){
+      _drc_status=$?
+      trap - 0 2 15
+      if [ "$_drc_status" -ne 0 ] && [ -n "$_dirdef_created_blocks" ]; then
+        for _drc_block in $_dirdef_created_blocks; do
+          sudo rm -f "$_drc_block" 2>/dev/null || true
+        done
+      fi
+      exit "$_drc_status"
+    }
+    trap '_dirdef_cleanup' EXIT
+    trap 'exit 130' INT TERM
+  if [ ! -f "$DWL_DEVUAN_ETC/runit/2" ]; then
+    warn "runit-init no tiene /etc/runit/2; no se puede programar la activacion diferida"
+    return 1
+  fi
+  if [ -e "$DWL_DEVUAN_ETC/runit/no.emulate.sysv" ] || [ -L "$DWL_DEVUAN_ETC/runit/no.emulate.sysv" ]; then
+    warn "runit tiene no.emulate.sysv; no se puede usar el gancho SysV diferido"
+    return 1
+  fi
+  if ! devuan_runit_sysv_overrides_supported; then
+    warn "runit no permite verificar override-sysv.d; se cancela el modo diferido"
+    return 1
+  fi
+  _dirdef_level=default
+  if [ -r "$DWL_DEVUAN_ETC/runit/default.runsvdir" ]; then
+    _dirdef_level="$(cat "$DWL_DEVUAN_ETC/runit/default.runsvdir" 2>/dev/null)"
+  fi
+  if [ "$_dirdef_level" = "solo" ]; then
+    warn "runit esta en el runlevel solo: no ejecuta rc2.d; no se puede diferir la activacion"
+    return 1
+  fi
+  _dirdef_update_rc="$(devuan_find_binary update-rc.d 2>/dev/null)" || {
+    warn "Falta update-rc.d; no se puede programar la activacion diferida"
+    return 1
+  }
+  _dirdef_enable="${DEV_UAN_DEFERRED_SERVICES:-}"
+  case " $_dirdef_enable " in
+    *" greetd "*) ;;
+    *) _dirdef_enable="${_dirdef_enable:+$_dirdef_enable }greetd" ;;
+  esac
+  _dirdef_disable="${DEV_UAN_DEFERRED_DISABLE:-}"
+  for _dirdef_svc in lightdm gdm gdm3 sddm xdm lxdm ly agetty-tty1 getty-tty1 agetty.tty1; do
+    case " $_dirdef_disable " in *" $_dirdef_svc "*) ;; *) _dirdef_disable="${_dirdef_disable:+$_dirdef_disable }$_dirdef_svc" ;; esac
+  done
+  sudo mkdir -p "$DWL_DEVUAN_ETC" "$DWL_DEVUAN_ETC/init.d" "$DWL_DEVUAN_LOCAL/sbin" || return 1
+  _dirdef_override="$DWL_DEVUAN_ETC/runit/override-sysv.d"
+  sudo mkdir -p "$_dirdef_override" || return 1
+  for _dirdef_svc in $_dirdef_enable $_dirdef_disable; do
+    _dirdef_block="$_dirdef_override/$_dirdef_svc.block"
+    if [ -e "$_dirdef_block" ]; then
+      [ -f "$_dirdef_block" ] || {
+        warn "No se puede usar el override SysV $_dirdef_block"
+        return 1
+      }
+    elif [ -L "$_dirdef_block" ]; then
+      warn "El override SysV $_dirdef_block es un enlace roto; se cancela el modo diferido"
+      return 1
+    else
+      _dirdef_created_blocks="${_dirdef_created_blocks:+$_dirdef_created_blocks }$_dirdef_block"
+      printf '%s\n' '# install-dwl: el servicio lo gestiona el helper diferido' | sudo tee "$_dirdef_block" >/dev/null || return 1
+    fi
+  done
+  {
+    printf 'ENABLE_SERVICES="%s"\n' "$_dirdef_enable"
+    printf 'DISABLE_SERVICES="%s"\n' "$_dirdef_disable"
+  } | sudo tee "$DWL_DEVUAN_ETC/dwl-devuan-runit-deferred.conf" >/dev/null || return 1
+
+  # El helper solo cambia enlaces y down. ROOT permite probarlo sin root real.
+  sudo tee "$DWL_DEVUAN_LOCAL/sbin/dwl-devuan-runit-deferred" >/dev/null <<'EOF'
+#!/bin/sh
+# install-dwl: activacion diferida de runit, ejecutada antes de runsvdir
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+ROOT=${DWL_DEVUAN_ROOT:-}
+ETC=$ROOT/etc
+VAR=$ROOT/var
+USR=$ROOT/usr
+CONF=$ETC/dwl-devuan-runit-deferred.conf
+[ -r "$CONF" ] || exit 0
+. "$CONF"
+# En rc2.d runsvchdir ya ha seleccionado el runlevel; /etc/service es la
+# fuente de verdad, no una suposicion de que siempre sea "default".
+if [ -d "$ETC/service" ]; then
+  DEFAULT=$(readlink -f "$ETC/service" 2>/dev/null)
+  [ -n "$DEFAULT" ] && [ -d "$DEFAULT" ] || DEFAULT=$ETC/service
+else
+  DEFAULT=$ETC/runit/runsvdir/default
+  if [ -r "$ETC/runit/default.runsvdir" ]; then
+    _runlevel=$(cat "$ETC/runit/default.runsvdir" 2>/dev/null)
+    case "$_runlevel" in ''|*/*|*..*) _runlevel=default ;; esac
+    [ -d "$ETC/runit/runsvdir/$_runlevel" ] && DEFAULT=$ETC/runit/runsvdir/$_runlevel
+  fi
+fi
+[ -d "$DEFAULT" ] || DEFAULT=$VAR/service
+[ -d "$DEFAULT" ] || exit 0
+
+service_dir(){
+  # Si ya hay un enlace, conserva su definicion nativa. Las plantillas de
+  # /etc/sv solo son el fallback cuando el servicio todavia no esta enlazado.
+  if [ -L "$DEFAULT/$1" ]; then
+    d=$(readlink -f "$DEFAULT/$1" 2>/dev/null)
+    [ -n "$d" ] && [ -f "$d/run" ] && { printf '%s\n' "$d"; return 0; }
+  fi
+  for d in "$ETC/sv/$1" "$USR/share/runit/sv.current/$1" "$USR/share/runit/sv.now/$1" "$USR/share/runit/sv.src/$1" "$USR/share/runit/sv/$1" "$USR/lib/runit/sv/$1"; do
+    [ -f "$d/run" ] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+
+for svc in $ENABLE_SERVICES; do
+  # Un directorio real no es un enlace administrado por runit-services: no se
+  # toca ni su down, aunque aparezca en el runlevel de destino.
+  if [ -e "$DEFAULT/$svc" ] && [ ! -L "$DEFAULT/$svc" ]; then
+    printf 'dwl-devuan: se conserva el directorio manual %s/%s\n' "$DEFAULT" "$svc" >&2
+    continue
+  fi
+  dir=$(service_dir "$svc") || continue
+  rm -f "$DEFAULT/.$svc" "$dir/down"
+  if [ -L "$DEFAULT/$svc" ] || [ ! -e "$DEFAULT/$svc" ]; then
+    ln -sfn "$dir" "$DEFAULT/$svc"
+  fi
+done
+
+for svc in $DISABLE_SERVICES; do
+  if [ -e "$DEFAULT/$svc" ] && [ ! -L "$DEFAULT/$svc" ]; then
+    printf 'dwl-devuan: se conserva el directorio manual %s/%s\n' "$DEFAULT" "$svc" >&2
+    continue
+  fi
+  dir=$(service_dir "$svc" 2>/dev/null) || dir=""
+  if [ -L "$DEFAULT/$svc" ]; then rm -f "$DEFAULT/$svc"; fi
+  if [ -n "$dir" ] && { [ ! -e "$DEFAULT/.$svc" ] || [ -L "$DEFAULT/.$svc" ]; }; then
+    ln -sfn "$dir" "$DEFAULT/.$svc"
+  fi
+done
+exit 0
+EOF
+  sudo chmod 755 "$DWL_DEVUAN_LOCAL/sbin/dwl-devuan-runit-deferred" || return 1
+  sudo sh -n "$DWL_DEVUAN_LOCAL/sbin/dwl-devuan-runit-deferred" || return 1
+
+  # runit-init ejecuta /etc/rc2.d antes de runsvdir. Este wrapper no edita
+  # /etc/runit/2 ni cambia el init; stop es deliberadamente un no-op.
+  _dirdef_wrapper="$DWL_DEVUAN_ETC/init.d/dwl-devuan-runit-deferred"
+  sudo tee "$_dirdef_wrapper" >/dev/null <<EOF
+#!/bin/sh
+# install-dwl: gancho SysV para la activacion diferida de runit
+### BEGIN INIT INFO
+# Provides:          dwl-devuan-runit-deferred
+# Required-Start:    \$remote_fs
+# Required-Stop:     \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Activa los servicios diferidos antes de runsvdir
+### END INIT INFO
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+case "\$1" in
+  start)
+    [ -x $DWL_DEVUAN_LOCAL/sbin/dwl-devuan-runit-deferred ] && $DWL_DEVUAN_LOCAL/sbin/dwl-devuan-runit-deferred
+    ;;
+  stop|restart|force-reload)
+    :
+    ;;
+  status)
+    [ -x $DWL_DEVUAN_LOCAL/sbin/dwl-devuan-runit-deferred ]
+    ;;
+  *)
+    echo "Usage: \$0 {start|stop|restart|force-reload|status}"
+    exit 3
+    ;;
+esac
+EOF
+  sudo chmod 755 "$_dirdef_wrapper" || return 1
+  sudo sh -n "$_dirdef_wrapper" || return 1
+  sudo "$_dirdef_update_rc" dwl-devuan-runit-deferred defaults >/dev/null 2>&1 || return 1
+  # Defensa adicional solo despues de registrar el helper. Los overrides ya
+  # impiden la emulacion; estos enlaces evitan ademas un fallback SysV antiguo.
+  for _dirdef_svc in $_dirdef_disable; do
+    devuan_disable_sysv_boot "$_dirdef_svc"
+  done
+    trap - 0 2 15
+    return 0
+  )
+}
+
+devuan_configure_greetd(){
+  _dcg_service_run=""
+  case "$INIT_SYS" in
+    sysvinit) devuan_write_greetd_sysv || return 1 ;;
+    openrc) devuan_write_greetd_openrc || return 1 ;;
+    runit)
+      if [ "${IN_SESSION:-0}" -eq 1 ]; then
+        _dcg_active="$(devuan_runit_active_dir 2>/dev/null)" || _dcg_active=""
+        _dcg_link=""
+        [ -z "$_dcg_active" ] || _dcg_link="$_dcg_active/greetd"
+        if [ -n "$_dcg_link" ] && { [ -e "$_dcg_link" ] || [ -L "$_dcg_link" ]; }; then
+          # No reescribir un run que runsv ya puede estar usando. Si el enlace
+          # esta roto o no tiene run, se aborta en vez de activarlo a medias.
+          _dcg_target="$(readlink -f "$_dcg_link" 2>/dev/null)"
+          [ -n "$_dcg_target" ] || _dcg_target="$_dcg_link"
+          if [ ! -f "$_dcg_target/run" ]; then
+            warn "greetd ya esta enlazado en runit pero no tiene un run valido; se conserva sin cambios"
+            return 1
+          fi
+          _dcg_service_run="$_dcg_target/run"
+        else
+          devuan_write_greetd_runit || return 1
+        fi
+      else
+        devuan_write_greetd_runit || return 1
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  if [ "$INIT_SYS" = "runit" ] && [ -z "$_dcg_service_run" ]; then
+    _dcg_service_run="$DWL_DEVUAN_ETC/sv/greetd/run"
+  fi
+  ok "Servicio greetd creado para $INIT_SYS"
+
+  # El script SysV nativo comprueba este archivo; para los otros inits ademas
+  # deja constancia del gestor elegido si se vuelve a sysvinit manualmente.
+  if [ "$INIT_SYS" != "sysvinit" ]; then
+    sudo mkdir -p "$DWL_DEVUAN_ETC/X11" 2>/dev/null || true
+    printf '%s\n' "$GREETD_BIN" | sudo tee "$DWL_DEVUAN_ETC/X11/default-display-manager" >/dev/null 2>&1 || true
+  fi
+
+  if [ "${IN_SESSION:-0}" -eq 1 ]; then
+    devuan_disable_tty1 0
+    if [ "$INIT_SYS" = "runit" ]; then
+      [ -f "$_dcg_service_run" ] || return 1
+      # Si greetd ya esta enlazado en el runsvdir activo, no tocamos su down:
+      # hacerlo podria detener el gestor actual. Si no hay enlace, down es seguro.
+      _dcg_active="$(devuan_runit_active_dir 2>/dev/null)" || _dcg_active=""
+      _dcg_down_created=0
+      if [ -z "$_dcg_active" ] || { [ ! -e "$_dcg_active/greetd" ] && [ ! -L "$_dcg_active/greetd" ]; }; then
+        [ -e "$DWL_DEVUAN_ETC/sv/greetd/down" ] || _dcg_down_created=1
+        sudo touch "$DWL_DEVUAN_ETC/sv/greetd/down" || return 1
+      fi
+      devuan_defer_service greetd
+      if ! devuan_install_runit_deferred; then
+        [ "$_dcg_down_created" -eq 0 ] || sudo rm -f "$DWL_DEVUAN_ETC/sv/greetd/down"
+        FINAL_ERROR=1
+        warn "No se pudo programar runit; la sesion actual no se ha tocado. Revisa el gancho SysV diferido."
+        return 1
+      fi
+    elif ! devuan_service_control greetd enable >/dev/null 2>&1; then
+      FINAL_ERROR=1
+      warn "No se pudo habilitar greetd con $INIT_SYS"
+      return 1
+    fi
+    DEFERRED=1
+    ok "greetd habilitado; arrancara con el proximo reinicio sin interrumpir tu sesion"
+    return 0
+  fi
+
+  devuan_disable_tty1 1
+  if [ "$INIT_SYS" = "runit" ] && [ -x "$DWL_DEVUAN_ETC/init.d/greetd" ]; then
+    devuan_sysv_service greetd stop >/dev/null 2>&1 || true
+  fi
+  if ! devuan_service_control greetd enable >/dev/null 2>&1; then
+    FINAL_ERROR=1
+    warn "No se pudo habilitar greetd con $INIT_SYS"
+    return 1
+  fi
+  if devuan_service_control greetd status >/dev/null 2>&1; then
+    devuan_service_control greetd restart >/dev/null 2>&1 || true
+  else
+    devuan_service_control greetd start >/dev/null 2>&1 || true
+  fi
+  _dcg_i=0
+  while [ "$_dcg_i" -lt 10 ]; do
+    if devuan_service_control greetd status >/dev/null 2>&1; then
+      ok "greetd esta activo ($INIT_SYS)"
+      return 0
+    fi
+    _dcg_i=$((_dcg_i+1)); sleep 1
+  done
+  FINAL_ERROR=1
+  warn "greetd no esta activo. Revisa el servicio con $INIT_SYS y $DWL_DEVUAN_VAR/log/greetd.err.log"
+  return 1
+}
+
 # ---------- Gestor de sesion ya instalado (lightdm, gdm, sddm...) ----------
 # Si ya hay uno, se pregunta: cambiarlo a greetd + tuigreet, o dejar el que hay
 # (dwl aparece en su menu de sesion). Por defecto (Enter) se deja el que hay.
+dm_installed(){
+  _dmi_name="$1"
+  if [ -L "$DWL_DEVUAN_VAR/service/$_dmi_name" ] || [ -L "$DWL_DEVUAN_ETC/service/$_dmi_name" ] || [ -L "$DWL_DEVUAN_ETC/runit/runsvdir/default/$_dmi_name" ] || [ -f "$DWL_DEVUAN_ETC/init.d/$_dmi_name" ] || [ -f "$DWL_DEVUAN_USR/lib/systemd/system/$_dmi_name.service" ] || [ -f /lib/systemd/system/"$_dmi_name.service" ] || command -v "$_dmi_name" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "$FAMILIA" = "devuan" ] && [ "$INIT_SYS" = "runit" ] && devuan_runit_find "$_dmi_name"; then
+    return 0
+  fi
+  return 1
+}
 DM_FOUND=""
-for DM in lightdm gdm gdm3 sddm xdm lxdm; do
-  if [ -L "/var/service/$DM" ] || [ -f "/etc/init.d/$DM" ] || [ -f "/usr/lib/systemd/system/$DM.service" ] || [ -f "/lib/systemd/system/$DM.service" ] || command -v "$DM" >/dev/null 2>&1; then
+for DM in lightdm gdm gdm3 sddm xdm lxdm ly; do
+  if dm_installed "$DM"; then
     DM_FOUND="$DM_FOUND $DM"
   fi
 done
 DM_FOUND="${DM_FOUND# }"
 USE_GREETD=1
 GREETER_OK=1
-if [ "$FAMILIA" = "debian" ] && ! apt_disponible tuigreet; then GREETER_OK=0; fi
+if { [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; } && ! greeter_repo_available; then GREETER_OK=0; fi
 if [ "$GREETER_OK" = 0 ]; then
   USE_GREETD=0
-  warn "tuigreet no esta en los repos de tu distro (Ubuntu 24.04 y Mint no lo traen): no se configura greetd."
+  if [ "$FAMILIA" = "devuan" ]; then
+    warn "No hay greetd ni tuigreet en los repos de Devuan: no se configurara greetd."
+  else
+    warn "tuigreet no esta en los repos de tu distro (Ubuntu 24.04 y Mint no lo traen): no se configura greetd."
+  fi
   if [ -n "$DM_FOUND" ]; then
     ok "Se conserva tu gestor de sesion: $DM_FOUND. Elige dwl en su menu."
   else
@@ -322,8 +1622,9 @@ ensure_meson(){
   if meson_ok; then ok "meson $(meson --version) cumple (>= 1.4)"; return 0; fi
   _mv="$(meson --version 2>/dev/null)"; [ -n "$_mv" ] || _mv="no instalado"
   warn "meson $_mv no sirve: libxkbcommon necesita >= 1.4. Instalo uno nuevo aislado en /opt/dwl-meson..."
-  if [ "$FAMILIA" = "debian" ]; then
-    sudo DEBIAN_FRONTEND=noninteractive apt-get $APT_LOCK -y install python3-venv >/dev/null 2>&1 || return 1
+  if [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
+    # shellcheck disable=SC2086
+    devuan_apt_install $APT_LOCK -y install python3-venv >/dev/null 2>&1 || return 1
   fi
   # El registro lo escribe el usuario; sudo solo ejecuta (como en build_meson)
   # shellcheck disable=SC2024
@@ -538,9 +1839,9 @@ elif [ "$FAMILIA" = "fedora" ]; then
   fi
   sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
 
-elif [ "$FAMILIA" = "debian" ]; then
-  hdr "PAQUETES - DEBIAN / UBUNTU"
-  # ==================== DEBIAN Y DERIVADAS (apt + systemd) ====================
+elif [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
+  hdr "PAQUETES - DEBIAN / UBUNTU / DEVUAN"
+  # ==================== DEBIAN Y DERIVADAS (apt + init nativo) ====================
   # Nombres comprobados en los indices de Debian forky/sid y Ubuntu 26.10 (stonking).
   # libwlroots-0.20-dev lo trae el repo solo en algunas versiones: se decide abajo
   # (wlr_repo_check). Si no esta, las dependencias de compilacion salen del
@@ -548,8 +1849,17 @@ elif [ "$FAMILIA" = "debian" ]; then
   # Firefox: Debian lo da como firefox-esr; Ubuntu solo como snap.
   # seatd de Debian arranca con 'seatd -g video': el grupo de acceso es 'video'.
   # greetd corre como usuario _greetd (lo crea el propio paquete).
-  info "Instalando paquetes para Debian/Ubuntu..."
-  DEB_PKGS="build-essential git pkgconf patch perl curl unzip fontconfig procps nano pciutils
+  if [ "$FAMILIA" = "devuan" ]; then
+    info "Instalando paquetes para Devuan con APT/dpkg (init: $INIT_SYS)..."
+    # console-setup permite usar /etc/default/keyboard con setupcon sin systemd.
+    # Estas utilidades standalone satisfacen sysusers/tmpfiles sin instalar
+    # el daemon systemd; apt_disponible las omite en releases que no las traen.
+    DEB_PKGS="console-setup lsb-base dbus systemd-standalone-sysusers systemd-standalone-tmpfiles"
+  else
+    info "Instalando paquetes para Debian/Ubuntu..."
+    DEB_PKGS=""
+  fi
+  DEB_PKGS="$DEB_PKGS build-essential git pkgconf patch perl curl unzip fontconfig procps nano pciutils
     libwayland-dev wayland-protocols libxkbcommon-dev libinput-dev libseat-dev seatd
     xwayland libgl1-mesa-dri libdrm-dev libpango1.0-dev libcairo2-dev libpixman-1-dev
     libgudev-1.0-dev libfcft-dev libtllist-dev
@@ -557,15 +1867,25 @@ elif [ "$FAMILIA" = "debian" ]; then
     swaybg swaylock grim slurp wl-clipboard brightnessctl lf mpv zathura zathura-pdf-poppler
     xdg-utils imv chrony firefox-esr btop cowsay dbus-daemon
     greetd tuigreet fonts-jetbrains-mono"
-  if wlr_repo_check; then
+  if [ "$FAMILIA" = "devuan" ]; then
+    # El paquete Devuan/Debian libwlroots-0.20-dev declara una dependencia
+    # dura en libsystemd-dev. No lo instalamos: compilamos wlroots con las
+    # dependencias de desarrollo que no introduzcan systemd.
+    WLR_MODO=fuente
+    warn "Devuan: el paquete wlroots-dev requiere libsystemd-dev; se compilara wlroots desde fuente sin esa dependencia."
+  elif wlr_repo_check; then
     WLR_MODO=repo
     ok "wlroots $WLR_REPO_VER en tus repositorios (dwl lo usara)"
     DEB_PKGS="$DEB_PKGS libwlroots-$WLR_SERIE-dev"
   else
     WLR_MODO=fuente
     warn "Tus repositorios no traen wlroots $WLR_SERIE.x: se compilara la $WLR_SERIE.x mas reciente desde fuente. Tarda varios minutos."
-    # Build-Depends de wlroots (Debian sid) + lo que piden wayland, libdrm, pixman y xkbcommon
-    DEB_PKGS="$DEB_PKGS meson ninja-build pkgconf libffi-dev libexpat1-dev libxml2-dev libudev-dev libsystemd-dev libcap-dev libegl-dev libegl1-mesa-dev libgbm-dev libgles2-mesa-dev libvulkan-dev libcairo2-dev libpng-dev liblcms2-dev glslang-tools hwdata libdisplay-info-dev libliftoff-dev libinput-dev libseat-dev libpciaccess-dev bison flex libx11-xcb-dev libxcb1-dev libxcb-composite0-dev libxcb-dri3-dev libxcb-errors-dev libxcb-ewmh-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-present-dev libxcb-render-util0-dev libxcb-render0-dev libxcb-res0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxkbcommon-dev libwayland-dev xwayland"
+  fi
+  if [ "$WLR_MODO" = "fuente" ]; then
+    # Build-Depends de wlroots (Debian sid) + lo que piden wayland, libdrm,
+    # pixman y xkbcommon. Devuan no añade libsystemd-dev.
+    DEB_PKGS="$DEB_PKGS meson ninja-build pkgconf libffi-dev libexpat1-dev libxml2-dev libudev-dev libcap-dev libegl-dev libegl1-mesa-dev libgbm-dev libgles2-mesa-dev libvulkan-dev libcairo2-dev libpng-dev liblcms2-dev glslang-tools hwdata libdisplay-info-dev libliftoff-dev libinput-dev libseat-dev libpciaccess-dev bison flex libx11-xcb-dev libxcb1-dev libxcb-composite0-dev libxcb-dri3-dev libxcb-errors-dev libxcb-ewmh-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-present-dev libxcb-render-util0-dev libxcb-render0-dev libxcb-res0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxkbcommon-dev libwayland-dev xwayland"
+    if [ "$FAMILIA" != "devuan" ]; then DEB_PKGS="$DEB_PKGS libsystemd-dev"; fi
   fi
   # Solo se piden los paquetes con candidato instalable en tu version (apt_disponible)
   DEB_OK=""; DEB_NO=""
@@ -573,12 +1893,27 @@ elif [ "$FAMILIA" = "debian" ]; then
     if apt_disponible "$p"; then DEB_OK="$DEB_OK $p"; else DEB_NO="$DEB_NO $p"; fi
   done
   [ -n "$DEB_NO" ] && warn "No estan en los repos de tu version, se omiten:$DEB_NO"
+  # greetd y pipewire aceptan systemd o las utilidades standalone como
+  # alternativas. Instalar primero las standalone evita que el resolvedor elija
+  # el daemon systemd simplemente porque aparece como primera alternativa.
+  if [ "$FAMILIA" = "devuan" ] && [ "$USE_GREETD" = 1 ]; then
+    DEB_HELPERS=""
+    for p in systemd-standalone-sysusers systemd-standalone-tmpfiles; do
+      case " $DEB_OK " in *" $p "*) DEB_HELPERS="${DEB_HELPERS:+$DEB_HELPERS }$p" ;; esac
+    done
+    if [ -n "$DEB_HELPERS" ]; then
+      # shellcheck disable=SC2086
+      devuan_apt_install $APT_LOCK install -y $DEB_HELPERS >/dev/null 2>&1 || \
+        warn "No se pudieron instalar las utilidades standalone; se revisara la transaccion de greetd"
+    fi
+  fi
   # 1º intento: todo junto (rapido). Si falla: uno a uno (robusto), como en Arch.
   # shellcheck disable=SC2086
-  if ! sudo DEBIAN_FRONTEND=noninteractive apt-get $APT_LOCK install -y $DEB_OK; then
+  if ! devuan_apt_install $APT_LOCK install -y $DEB_OK; then
     warn "apt no pudo instalar todo junto: reintento uno a uno"
     for p in $DEB_OK; do
-      sudo DEBIAN_FRONTEND=noninteractive apt-get $APT_LOCK install -y "$p" >/dev/null 2>&1 || warn "No se pudo instalar: $p"
+      # shellcheck disable=SC2086
+      devuan_apt_install $APT_LOCK install -y "$p" >/dev/null 2>&1 || warn "No se pudo instalar: $p"
     done
   fi
   if [ "$WLR_MODO" = repo ]; then
@@ -603,18 +1938,28 @@ elif [ "$FAMILIA" = "debian" ]; then
 
   nerd_font_github
 
-  sudo systemctl enable --now seatd.service 2>/dev/null || true
-  sudo systemctl enable --now dbus.service 2>/dev/null || true
+  if [ "$FAMILIA" = "devuan" ]; then
+    devuan_enable_base_services
+  else
+    sudo systemctl enable --now seatd.service 2>/dev/null || true
+    sudo systemctl enable --now dbus.service 2>/dev/null || true
+  fi
   GREETER_USER="_greetd"
   SEAT_GROUP="video"
 
-  # Keymap de consola (systemd lee /etc/vconsole.conf)
-  if grep -q '^KEYMAP=' /etc/vconsole.conf 2>/dev/null; then
-    sudo sed -i "s|^KEYMAP=.*|KEYMAP=$KB_CONSOLE|" /etc/vconsole.conf
+  if [ "$FAMILIA" = "devuan" ]; then
+    # XKB en /etc/default/keyboard; setupcon aplica la consola sin systemd.
+    devuan_configure_keyboard || warn "No se pudo guardar todo el keymap de Devuan"
   else
-    echo "KEYMAP=$KB_CONSOLE" | sudo tee -a /etc/vconsole.conf >/dev/null
+    # Keymap de consola (systemd lee /etc/vconsole.conf)
+    if grep -q '^KEYMAP=' /etc/vconsole.conf 2>/dev/null; then
+      sudo sed -i "s|^KEYMAP=.*|KEYMAP=$KB_CONSOLE|" /etc/vconsole.conf
+    else
+      echo "KEYMAP=$KB_CONSOLE" | sudo tee -a /etc/vconsole.conf >/dev/null
+    fi
   fi
-  sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
+  # setupcon ya aplica el keymap en Devuan; loadkeys lo sobrescribiria.
+  [ "$FAMILIA" = "devuan" ] || sudo loadkeys "$KB_CONSOLE" 2>/dev/null || true
 
 elif [ "$FAMILIA" = "gentoo" ]; then
   hdr "PAQUETES - GENTOO / FUNTOO"
@@ -1503,30 +2848,75 @@ done
 [ -x /usr/local/bin/dwl-session ] || sudo chmod +x /usr/local/bin/dwl-session
 ok "Sesion dwl verificada antes de tocar greetd"
 
-# --- 0b) FIX 11: detectar si tocar tty1 nos mataria la sesion ---
+# --- 0b) FIX 11: la sesion ya se detecto antes de configurar servicios ---
 # En tty1 tu shell ES el servicio agetty-tty1; pararlo = suicidio.
-ON_TTY1=0
-CUR_TTY="$(tty 2>/dev/null || true)"
-case "$CUR_TTY" in *tty1*) ON_TTY1=1 ;; esac
-IN_SESSION=0
-if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ] || [ -n "${XDG_SESSION_ID:-}" ]; then
-  IN_SESSION=1
-fi
-[ "$ON_TTY1" -eq 1 ] && IN_SESSION=1
-DEFERRED=0
 if [ "$IN_SESSION" -eq 1 ]; then
   info "Sesion detectada en ${CUR_TTY:-tty?}: greetd se activara en el REINICIO (modo seguro)."
 else
   info "Sin sesion en tty1 (${CUR_TTY:-sin tty}): greetd se puede arrancar ahora mismo."
 fi
 
+# Resolver y validar los binarios ANTES de desactivar otro gestor. Si APT no
+# pudo instalar greetd/tuigreet, no debemos dejar al usuario sin un login.
+GREETD_BIN=""
+TUIGREET_BIN=""
+AGREETY_BIN=""
+if [ "$USE_GREETD" = 1 ]; then
+  for b in /usr/bin/greetd /usr/local/bin/greetd /usr/sbin/greetd; do
+    [ -x "$b" ] && GREETD_BIN="$b" && break
+  done
+  [ -z "$GREETD_BIN" ] && GREETD_BIN="$(command -v greetd 2>/dev/null)"
+  for b in /usr/bin/tuigreet /usr/local/bin/tuigreet; do
+    [ -x "$b" ] && TUIGREET_BIN="$b" && break
+  done
+  [ -z "$TUIGREET_BIN" ] && TUIGREET_BIN="$(command -v tuigreet 2>/dev/null)"
+  for b in /usr/bin/agreety /usr/sbin/agreety; do
+    [ -x "$b" ] && AGREETY_BIN="$b" && break
+  done
+  [ -z "$AGREETY_BIN" ] && AGREETY_BIN="$(command -v agreety 2>/dev/null)"
+  if [ -z "$GREETD_BIN" ] || { [ -z "$TUIGREET_BIN" ] && [ -z "$AGREETY_BIN" ]; }; then
+    if [ -n "$DM_FOUND" ]; then
+      USE_GREETD=0
+      warn "Faltan greetd o un greeter; se conserva el gestor actual: $DM_FOUND"
+    else
+      err "Faltan greetd o un greeter (tuigreet/agreety); no se desactivara ningun gestor de sesion"
+    fi
+  fi
+fi
+
 if [ "$USE_GREETD" = 1 ]; then
 # --- 0c) Quitar otros gestores de sesion (lightdm, gdm, sddm...) ---
 # Si hay sesion en marcha NO se paran: matarian la sesion. En ese caso
 # lo hace el helper dwl-enable-greetd en el apagado/arranque.
-for DM in lightdm gdm gdm3 sddm xdm lxdm; do
-  if [ -L "/var/service/$DM" ] || [ -f "/etc/init.d/$DM" ] || [ -f "/usr/lib/systemd/system/$DM.service" ] || [ -f "/lib/systemd/system/$DM.service" ] || command -v "$DM" >/dev/null 2>&1; then
-    if [ "${IN_SESSION:-0}" -eq 1 ]; then
+for DM in lightdm gdm gdm3 sddm xdm lxdm ly; do
+  if dm_installed "$DM"; then
+    if [ "$FAMILIA" = "devuan" ]; then
+      if [ "$INIT_SYS" = "runit" ]; then
+        if [ "${IN_SESSION:-0}" -eq 1 ]; then
+          # No tocar el runsvdir activo: el helper de boot hara el cambio.
+          devuan_defer_disable "$DM"
+        else
+          devuan_runit_disable "$DM"
+        fi
+        # Fuera de sesion se desactiva ya; en sesion lo hace el helper
+        # diferido despues de registrar sus overrides.
+        if [ "${IN_SESSION:-0}" -ne 1 ]; then
+          devuan_disable_sysv_boot "$DM"
+        fi
+      else
+        # update-rc.d disable y rc-update del solo cambian los enlaces.
+        devuan_service_control "$DM" disable >/dev/null 2>&1 || true
+        if [ "${IN_SESSION:-0}" -ne 1 ]; then
+          devuan_service_control "$DM" stop >/dev/null 2>&1 || true
+        fi
+      fi
+      if [ "${IN_SESSION:-0}" -eq 1 ]; then
+        warn "Hay $DM instalado: se desactivara al reiniciar (no ahora, para no cortar tu sesion)"
+      else
+        info "Desactivando $DM (en su lugar se usa greetd)..."
+      fi
+      ok "$DM desactivado (no desinstalado)"
+    elif [ "${IN_SESSION:-0}" -eq 1 ]; then
       warn "Hay $DM instalado: se desactivara al reiniciar (no ahora, para no cortar tu sesion)"
     else
       info "Desactivando $DM (en su lugar se usa greetd)..."
@@ -1543,25 +2933,15 @@ for DM in lightdm gdm gdm3 sddm xdm lxdm; do
   fi
 done
 
-# --- 1) Binarios del greeter con ruta absoluta (FIX 6) ---
-GREETD_BIN=""
-for b in /usr/bin/greetd /usr/local/bin/greetd /usr/sbin/greetd; do
-  [ -x "$b" ] && GREETD_BIN="$b" && break
-done
-[ -z "$GREETD_BIN" ] && GREETD_BIN="$(command -v greetd 2>/dev/null)"
-[ -z "$GREETD_BIN" ] && err "No se encuentra el binario greetd. Instala el paquete greetd."
+# --- 1) Binarios ya validados antes de desactivar gestores ---
 info "Binario greetd: $GREETD_BIN"
-
-TUIGREET_BIN=""
-for b in /usr/bin/tuigreet /usr/local/bin/tuigreet /usr/bin/agreety; do
-  [ -x "$b" ] && TUIGREET_BIN="$b" && break
-done
-[ -z "$TUIGREET_BIN" ] && TUIGREET_BIN="$(command -v tuigreet 2>/dev/null)"
 if [ -n "$TUIGREET_BIN" ]; then
+  GREETER_KIND=tuigreet
   ok "Greeter: $TUIGREET_BIN"
 else
-  warn "No se localiza tuigreet; se usara 'tuigreet' a secas (puede fallar con el PATH del servicio)"
-  TUIGREET_BIN="tuigreet"
+  GREETER_KIND=agreety
+  ok "Greeter de respaldo: $AGREETY_BIN"
+  warn "tuigreet no esta instalado; agreety solo admite --cmd, sin las opciones graficas de tuigreet"
 fi
 
 # --- 2) Usuario del greeter ---
@@ -1575,7 +2955,28 @@ sudo chmod 700 /var/lib/greetd
 # --- 3) FIX 5: botones de power solo si hay loginctl usable ---
 # En OpenRC, un binario loginctl de systemd instalado pero inactivo no sirve:
 # se exige elogind instalado para habilitar esos botones.
-if [ "$INIT_SYS" = "openrc" ] && ! portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
+if [ "$GREETER_KIND" = "agreety" ]; then
+  POWER_FLAGS=""
+  warn "agreety no admite los botones de energia de tuigreet"
+elif [ "$FAMILIA" = "devuan" ]; then
+  POWER_FLAGS=""
+  if command -v loginctl >/dev/null 2>&1; then
+    _dvl_ok=1
+    if [ -n "$TIMEOUT_BIN" ]; then
+      "$TIMEOUT_BIN" 5 loginctl list-sessions >/dev/null 2>&1 || _dvl_ok=0
+    else
+      loginctl list-sessions >/dev/null 2>&1 || _dvl_ok=0
+    fi
+    if [ "$_dvl_ok" -eq 1 ]; then
+      POWER_FLAGS="--power-shutdown 'loginctl poweroff' --power-reboot 'loginctl reboot'"
+      ok "loginctl responde: tuigreet con botones de apagar/reiniciar"
+    else
+      warn "loginctl no responde: tuigreet va sin botones de power"
+    fi
+  else
+    warn "Sin loginctl: tuigreet va sin botones de power"
+  fi
+elif [ "$INIT_SYS" = "openrc" ] && ! portageq has_version / sys-auth/elogind >/dev/null 2>&1; then
   POWER_FLAGS=""
   warn "OpenRC sin elogind: tuigreet va sin botones de power"
 elif command -v loginctl >/dev/null 2>&1; then
@@ -1586,13 +2987,21 @@ else
   warn "Sin loginctl: tuigreet va sin botones de power"
 fi
 
+# agreety no comprende --time, --remember, --asterisks ni los botones de
+# energia de tuigreet. Solo se les pasa --cmd cuando ese es el greeter real.
+if [ "$GREETER_KIND" = "tuigreet" ]; then
+  GREETER_COMMAND="$TUIGREET_BIN --cmd /usr/local/bin/dwl-session --time --remember --asterisks $POWER_FLAGS"
+else
+  GREETER_COMMAND="$AGREETY_BIN --cmd /usr/local/bin/dwl-session"
+fi
+
 # --- 4) /etc/greetd/config.toml ---
 sudo tee /etc/greetd/config.toml >/dev/null <<TOML
 [terminal]
 vt = 1
 
 [default_session]
-command = "$TUIGREET_BIN --cmd /usr/local/bin/dwl-session --time --remember --asterisks $POWER_FLAGS"
+command = "$GREETER_COMMAND"
 user = "$GREETER_USER"
 TOML
 sudo chmod 644 /etc/greetd/config.toml
@@ -1742,6 +3151,11 @@ EN
     echo "  Revisa tambien: dbus/seatd arriba, tty1 libre (sudo /usr/local/sbin/dwl-enable-greetd)"
   fi
   fi   # <- fin del MODO ACTIVO (DEFERRED=0)
+
+elif [ "$FAMILIA" = "devuan" ]; then
+
+  # --- 6d) Devuan: sysvinit, OpenRC o runit segun el init activo ---
+  devuan_configure_greetd || FINAL_ERROR=1
 
 elif [ "$FAMILIA" = "gentoo" ] && [ "$INIT_SYS" = "openrc" ]; then
 
@@ -1897,6 +3311,9 @@ echo " Si NO aparece tuigreet tras el reboot:"
 echo "   Void:  sudo sv status greetd"
 echo "          sudo tail -n 30 /var/log/greetd/current"
 echo "          sudo /usr/local/sbin/dwl-enable-greetd"
+echo "   Devuan sysvinit: sudo service greetd status"
+echo "   Devuan OpenRC:   sudo rc-service greetd status"
+echo "   Devuan runit:    sudo sv status /etc/service/greetd"
 echo "   Gentoo OpenRC:  sudo rc-service greetd status"
 echo "                   sudo tail -n 30 /var/log/greetd.err.log"
 echo "   Arch, Fedora, Debian y Gentoo (systemd):  systemctl status greetd"
