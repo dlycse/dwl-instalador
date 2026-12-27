@@ -16,14 +16,16 @@ jobs:
 
       - name: POSIX syntax check (sh -n)
         run: |
-          for f in install-dwl.sh build-iso.sh dwl-postsetup.sh; do
+          for f in ./*.sh; do
+            [ -f "$f" ] || continue
             echo "== sh -n $f =="
             sh -n "$f"
           done
 
       - name: ShellCheck
         run: |
-          for f in install-dwl.sh build-iso.sh dwl-postsetup.sh; do
+          for f in ./*.sh; do
+            [ -f "$f" ] || continue
             echo "== shellcheck $f =="
             shellcheck -S warning "$f" || true
           done
