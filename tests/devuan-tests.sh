@@ -16,7 +16,8 @@ awk '/^detect_devuan_init\(\)\{/{p=1} p{print} p && /^\}/{exit}' "$INSTALLER" > 
 awk '/^apt_disponible\(\)\{/{p=1} p{print} p && /^\}/{exit}' "$INSTALLER" > "$TMP_ROOT/apt-available.sh" || exit 1
 awk '/^greeter_repo_available\(\)\{/{p=1} p{print} p && /^\}/{exit}' "$INSTALLER" > "$TMP_ROOT/greeter-repo.sh" || exit 1
 awk '/^# ---------- Servicios nativos de Devuan ----------$/{p=1} /^# ---------- Gestor de sesion ya instalado/{p=0} p{print}' "$INSTALLER" > "$TMP_ROOT/services.sh" || exit 1
-[ -s "$TMP_ROOT/detect.sh" ] && [ -s "$TMP_ROOT/apt-available.sh" ] && [ -s "$TMP_ROOT/greeter-repo.sh" ] && [ -s "$TMP_ROOT/services.sh" ] || exit 1
+awk '/^wlroots_libinput133_fix\(\)\{/{p=1} p{print} p && /^\}/{exit}' "$INSTALLER" > "$TMP_ROOT/wlroots-fix.sh" || exit 1
+[ -s "$TMP_ROOT/detect.sh" ] && [ -s "$TMP_ROOT/apt-available.sh" ] && [ -s "$TMP_ROOT/greeter-repo.sh" ] && [ -s "$TMP_ROOT/services.sh" ] && [ -s "$TMP_ROOT/wlroots-fix.sh" ] || exit 1
 
 # Comandos simulados. MOCK_LOG registra cualquier llamada accidental a sv,
 # systemctl, rc-service, etc.; las pruebas pueden afirmar que no ocurrio.
@@ -54,13 +55,19 @@ case "$name" in
       *) printf '  Candidate: (none)\n' ;;
     esac
     ;;
+  pkg-config)
+    if [ "${1:-}" = "--atleast-version=1.33.0" ] && [ "${2:-}" = "libinput" ]; then
+      exit "${MOCK_LIBINPUT_133_RC:-1}"
+    fi
+    exit 0
+    ;;
   service) exit "${MOCK_SERVICE_RC:-0}" ;;
   rc-service) exit "${MOCK_RC_SERVICE_RC:-0}" ;;
   *) exit 0 ;;
 esac
 EOF
 chmod +x "$MOCK_BIN/mock-command" || exit 1
-for tool in ps pgrep pkill sleep sv service update-rc.d rc-update rc-service setupcon cpsv trigger_sv apt-get apt-cache; do
+for tool in ps pgrep pkill sleep sv service update-rc.d rc-update rc-service setupcon cpsv trigger_sv apt-get apt-cache pkg-config; do
   ln -s mock-command "$MOCK_BIN/$tool" || exit 1
 done
 
@@ -75,6 +82,7 @@ unset DWL_DEVUAN_ETC DWL_DEVUAN_VAR DWL_DEVUAN_USR DWL_DEVUAN_LOCAL DWL_DEVUAN_R
 . "$TMP_ROOT/apt-available.sh"
 . "$TMP_ROOT/greeter-repo.sh"
 . "$TMP_ROOT/services.sh"
+. "$TMP_ROOT/wlroots-fix.sh"
 
 new_case(){
   CASE=$(mktemp -d "$TMP_ROOT/case.XXXXXX") || return 1
@@ -118,7 +126,8 @@ new_case(){
   MOCK_APT_SIM_RC=0
   MOCK_APT_AVAILABLE=""
   MOCK_CHECK_POLICY=0
-  export MOCK_PS_COMM MOCK_PID1_ARGS MOCK_PGREP_RC MOCK_SV_RC MOCK_UPDATE_RC_RC MOCK_SERVICE_RC MOCK_RC_SERVICE_RC MOCK_APT_RC MOCK_APT_SIM MOCK_APT_SIM_RC MOCK_APT_AVAILABLE MOCK_CHECK_POLICY
+  MOCK_LIBINPUT_133_RC=1
+  export MOCK_PS_COMM MOCK_PID1_ARGS MOCK_PGREP_RC MOCK_SV_RC MOCK_UPDATE_RC_RC MOCK_SERVICE_RC MOCK_RC_SERVICE_RC MOCK_APT_RC MOCK_APT_SIM MOCK_APT_SIM_RC MOCK_APT_AVAILABLE MOCK_CHECK_POLICY MOCK_LIBINPUT_133_RC
 }
 
 assert_eq(){
@@ -298,6 +307,65 @@ test_detect_rejects_unknown_generic_init(){
     return 1
   fi
   return 0
+}
+
+make_wlroots_fixture(){
+  _wlt_root="$CASE/wlroots"
+  mkdir -p "$_wlt_root/backend/libinput" "$_wlt_root/include/wlr/types" || return 1
+  _wlt_i=0
+  : > "$_wlt_root/backend/libinput/meson.build"
+  while [ "$_wlt_i" -lt 32 ]; do
+    printf '%s\n' '# padding' >> "$_wlt_root/backend/libinput/meson.build"
+    _wlt_i=$((_wlt_i+1))
+  done
+  printf '\t%s\n' "'HAVE_LIBINPUT_SWITCH_KEYPAD_SLIDE'," "libinput.version().version_compare('>=1.30.901')" >> "$_wlt_root/backend/libinput/meson.build"
+  printf '%s\n' ')' >> "$_wlt_root/backend/libinput/meson.build"
+  _wlt_i=0
+  : > "$_wlt_root/backend/libinput/switch.c"
+  while [ "$_wlt_i" -lt 36 ]; do
+    printf '%s\n' '# padding' >> "$_wlt_root/backend/libinput/switch.c"
+    _wlt_i=$((_wlt_i+1))
+  done
+  printf '\t\t%s\n' '*out = WLR_SWITCH_TYPE_KEYPAD_SLIDE;' 'return true;' >> "$_wlt_root/backend/libinput/switch.c"
+  printf '%s\n' '#endif' >> "$_wlt_root/backend/libinput/switch.c"
+  printf '\t%s\n' '}' 'return false;' >> "$_wlt_root/backend/libinput/switch.c"
+  printf '%s\n' '}' >> "$_wlt_root/backend/libinput/switch.c"
+  _wlt_i=0
+  : > "$_wlt_root/include/wlr/types/wlr_switch.h"
+  while [ "$_wlt_i" -lt 36 ]; do
+    printf '%s\n' '# padding' >> "$_wlt_root/include/wlr/types/wlr_switch.h"
+    _wlt_i=$((_wlt_i+1))
+  done
+  printf '\t%s\n' 'WLR_SWITCH_TYPE_LID,' 'WLR_SWITCH_TYPE_TABLET_MODE,' 'WLR_SWITCH_TYPE_KEYPAD_SLIDE,' >> "$_wlt_root/include/wlr/types/wlr_switch.h"
+  printf '%s\n' '};' '' 'enum wlr_switch_state {' >> "$_wlt_root/include/wlr/types/wlr_switch.h"
+  git -C "$_wlt_root" init -q || return 1
+  git -C "$_wlt_root" config user.email test@example.invalid || return 1
+  git -C "$_wlt_root" config user.name test || return 1
+  git -C "$_wlt_root" add . || return 1
+  git -C "$_wlt_root" commit -qm base
+}
+
+test_wlroots_libinput133_fix(){
+  new_case || return 1
+  make_wlroots_fixture || return 1
+  WLR_SRC_DIR="$CASE"
+  WLR_LOG="$CASE/wlroots-build.log"
+  MOCK_LIBINPUT_133_RC=0
+  export MOCK_LIBINPUT_133_RC
+  wlroots_libinput133_fix || return 1
+  grep -q 'HAVE_LIBINPUT_SWITCH_CAMERA_LENS_COVER' "$CASE/wlroots/backend/libinput/meson.build" || return 1
+  grep -q 'case LIBINPUT_SWITCH_CAMERA_LENS_COVER:' "$CASE/wlroots/backend/libinput/switch.c" || return 1
+  grep -q 'WLR_SWITCH_TYPE_CAMERA_LENS_COVER' "$CASE/wlroots/include/wlr/types/wlr_switch.h" || return 1
+  git -C "$CASE/wlroots" diff --check || return 1
+  git -C "$CASE/wlroots" diff > "$CASE/first.diff" || return 1
+  wlroots_libinput133_fix || return 1
+  git -C "$CASE/wlroots" diff > "$CASE/second.diff" || return 1
+  cmp "$CASE/first.diff" "$CASE/second.diff" || return 1
+  git -C "$CASE/wlroots" reset --hard -q HEAD || return 1
+  MOCK_LIBINPUT_133_RC=1
+  export MOCK_LIBINPUT_133_RC
+  wlroots_libinput133_fix || return 1
+  git -C "$CASE/wlroots" diff --quiet || return 1
 }
 
 test_greeter_repo_devuan_allows_agreety_fallback(){
@@ -989,6 +1057,7 @@ run_test test_detect_rejects_unknown_pid1_with_runit_init_link
 run_test test_detect_sysvinit_ignores_installed_runit_dir
 run_test test_detect_sysvinit_ignores_runsvdir_service
 run_test test_detect_rejects_unknown_generic_init
+run_test test_wlroots_libinput133_fix
 run_test test_greeter_repo_devuan_allows_agreety_fallback
 run_test test_greeter_repo_debian_still_requires_tuigreet
 run_test test_greeter_repo_devuan_rejects_missing_greetd
