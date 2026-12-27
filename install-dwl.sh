@@ -15,8 +15,10 @@ usage(){
 Uso: ./install-dwl.sh [--without-firefox] [--without-nerd-fonts] [--help]
 
 Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo y Devuan.
+También detecta derivadas comunes de esas familias; no es compatibilidad universal.
 Devuan admite sysvinit, OpenRC y runit; no instala ni cambia el init activo.
-Funtoo no esta soportado: el proyecto esta archivado.
+Artix y Funtoo no estan soportados; las derivadas incompatibles se explican
+antes de pedir sudo o instalar paquetes.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void), si instalar
 Firefox y Nerd Fonts, y gestor de sesion. Sin Nerd Fonts, la barra y la
 terminal se veran peor esteticamente.
@@ -64,7 +66,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 # Rutas reales por defecto. Los prefijos permiten probar las funciones Devuan
-# contra un root temporal, sin instalar paquetes ni tocar el sistema.
+# contra un root temporal y la deteccion con os-release/systemd ficticios,
+# sin instalar paquetes ni tocar el sistema.
 DWL_DEVUAN_ETC=${DWL_DEVUAN_ETC:-/etc}
 DWL_DEVUAN_VAR=${DWL_DEVUAN_VAR:-/var}
 DWL_DEVUAN_USR=${DWL_DEVUAN_USR:-/usr}
@@ -72,6 +75,8 @@ DWL_DEVUAN_LOCAL=${DWL_DEVUAN_LOCAL:-/usr/local}
 DWL_DEVUAN_RUN=${DWL_DEVUAN_RUN:-/run}
 DWL_DEVUAN_PROC=${DWL_DEVUAN_PROC:-/proc}
 DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
+DWL_OS_RELEASE=${DWL_OS_RELEASE:-/etc/os-release}
+DWL_SYSTEMD_DIR=${DWL_SYSTEMD_DIR:-/run/systemd/system}
 
 APT_LOCK="-o DPkg::Lock::Timeout=900"
 TIMEOUT_BIN="$(command -v timeout 2>/dev/null || true)"
@@ -159,37 +164,123 @@ REAL_HOME="$(getent passwd "$REAL_USER" 2>/dev/null | cut -d: -f6)"
 [ -z "$REAL_HOME" ] && REAL_HOME="/home/$REAL_USER"
 info "Usuario destino: $REAL_USER   HOME: $REAL_HOME"
 
-# ---------- FIX 12: credencial sudo viva todo el rato ----------
-sudo -v || err "Necesitas privilegios de sudo para continuar."
-( while :; do sudo -v; sleep 60; done ) >/dev/null 2>&1 &
-SUDO_KEEPALIVE=$!
-trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
-trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null; exit 130' INT TERM
-ok "Credencial sudo cacheada (se renueva sola durante la compilacion)"
-
 hdr "DETECCION DEL SISTEMA"
-# ---------- Deteccion de distro ----------
-FAMILIA="unknown"
-[ -f /etc/os-release ] && . /etc/os-release
-case "${ID:-unknown}" in
-  void) FAMILIA="void" ;;
-  arch|manjaro|endeavouros|garuda|artix|archcraft|cachyos|arcolinux|parabola) FAMILIA="arch" ;;
-  fedora|nobara) FAMILIA="fedora" ;;
-  gentoo) FAMILIA="gentoo" ;;
-  funtoo) FAMILIA="funtoo" ;;
-  devuan) FAMILIA="devuan" ;;
-  debian|ubuntu|linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx) FAMILIA="debian" ;;
-  *) case "${ID_LIKE:-}" in *arch*) FAMILIA="arch" ;; *void*) FAMILIA="void" ;; *funtoo*) FAMILIA="funtoo" ;; *gentoo*) FAMILIA="gentoo" ;; *devuan*) FAMILIA="devuan" ;; *debian*|*ubuntu*) FAMILIA="debian" ;; *fedora*) FAMILIA="fedora" ;; esac ;;
-esac
-[ "$FAMILIA" = "funtoo" ] && err "Funtoo no esta soportado: el proyecto esta archivado. Usa Gentoo Linux."
-[ "$FAMILIA" = "unknown" ] && err "Solo compatible con Void Linux, Arch Linux, Fedora, Debian/Ubuntu, Gentoo y Devuan (y derivadas). Funtoo no esta soportado."
-info "Distro detectada: ${ID:-unknown} (familia: $FAMILIA)"
-# systemd es obligatorio salvo Void, Gentoo y Devuan. Devuan no se instala
-# ni se cambia a systemd: se selecciona el init que ya esta ejecutando como PID 1.
-case "$FAMILIA" in
-  void|gentoo|devuan) ;;
-  *) [ -d /run/systemd/system ] || err "Este instalador necesita systemd (${ID:-tu distro} no lo usa: Artix con OpenRC/runit no esta soportado)." ;;
-esac
+# ---------- Deteccion de distro y derivadas ----------
+# DISTRO_DERIVADA: 0 = base, 1 = derivada común admitida, 2 = derivada
+# desconocida (se explica y se detiene), 3 = incompatible explícitamente.
+dwl_detect_distro(){
+  _dd_id=${1:-unknown}
+  _dd_like=${2:-}
+  DISTRO_ID=$_dd_id
+  DISTRO_LIKE=$_dd_like
+  FAMILIA=unknown
+  DISTRO_DERIVADA=2
+  case "$_dd_id" in
+    void) FAMILIA=void; DISTRO_DERIVADA=0 ;;
+    arch) FAMILIA=arch; DISTRO_DERIVADA=0 ;;
+    fedora) FAMILIA=fedora; DISTRO_DERIVADA=0 ;;
+    gentoo) FAMILIA=gentoo; DISTRO_DERIVADA=0 ;;
+    devuan) FAMILIA=devuan; DISTRO_DERIVADA=0 ;;
+    debian|ubuntu) FAMILIA=debian; DISTRO_DERIVADA=0 ;;
+    funtoo) FAMILIA="funtoo"; DISTRO_DERIVADA=3 ;;
+    artix) FAMILIA=arch; DISTRO_DERIVADA=3 ;;
+    manjaro|endeavouros|garuda|archcraft|cachyos|arcolinux|parabola)
+      FAMILIA=arch; DISTRO_DERIVADA=1 ;;
+    nobara) FAMILIA=fedora; DISTRO_DERIVADA=1 ;;
+    linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx|deepin|kubuntu|xubuntu|lubuntu|ubuntu-mate|ubuntu-budgie|ubuntustudio)
+      FAMILIA=debian; DISTRO_DERIVADA=1 ;;
+    *)
+      case "$_dd_like" in
+        *artix*) FAMILIA=arch; DISTRO_DERIVADA=3 ;;
+        *funtoo*) FAMILIA=funtoo; DISTRO_DERIVADA=3 ;;
+        *arch*) FAMILIA=arch ;;
+        *void*) FAMILIA=void ;;
+        *gentoo*) FAMILIA=gentoo ;;
+        *devuan*) FAMILIA=devuan ;;
+        *debian*|*ubuntu*) FAMILIA=debian ;;
+        *fedora*) FAMILIA=fedora ;;
+      esac
+      ;;
+  esac
+}
+
+# Comprueba requisitos antes de cualquier operación Privilegiada. Las derivadas
+# conocidas usan el camino de su familia; las desconocidas no se intentan.
+dwl_check_distro_compatibility(){
+  COMPAT_REASON=""
+  if [ "$FAMILIA" = "unknown" ]; then
+    COMPAT_REASON="No reconozco la distribucion ${DISTRO_ID:-unknown}. No se instalarán paquetes; usa Void, Arch, Fedora, Debian/Ubuntu, Gentoo o Devuan."
+    return 1
+  fi
+  if [ "$FAMILIA" = "funtoo" ] || [ "${DISTRO_DERIVADA:-2}" = "3" ]; then
+    case "${DISTRO_ID:-unknown} ${DISTRO_LIKE:-}" in
+      *artix*) COMPAT_REASON="Este instalador necesita systemd (Artix con OpenRC/runit no esta soportado). Artix no es compatible. No se instalarán paquetes. Usa Arch con systemd." ;;
+      *funtoo*) COMPAT_REASON="Funtoo no esta soportado: el proyecto esta archivado. Usa Gentoo Linux. No se instalarán paquetes." ;;
+      *) COMPAT_REASON="La derivada ${DISTRO_ID:-unknown} no está soportada. No se instalarán paquetes." ;;
+    esac
+    return 1
+  fi
+  if [ "${DISTRO_DERIVADA:-2}" = "2" ]; then
+    COMPAT_REASON="Detectamos ${DISTRO_ID:-unknown} como derivada de $FAMILIA, pero no está entre las derivadas comunes admitidas. Sus paquetes, repositorios o servicios pueden diferir. No se instalarán paquetes; usa la distribución base o reporta la derivada."
+    return 1
+  fi
+
+  case "$FAMILIA" in
+    arch|fedora|debian)
+      if [ ! -d "$DWL_SYSTEMD_DIR" ]; then
+        COMPAT_REASON="Este instalador necesita systemd (${DISTRO_ID:-tu distro} usa la familia $FAMILIA y no lo tiene activo). No se instalarán paquetes; revisa el init de tu sistema."
+        return 1
+      fi
+      ;;
+  esac
+  case "$FAMILIA" in
+    arch)
+      if ! command -v pacman >/dev/null 2>&1; then
+        COMPAT_REASON="Falta pacman en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+    fedora)
+      if ! command -v dnf >/dev/null 2>&1; then
+        COMPAT_REASON="Falta dnf en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+    debian|devuan)
+      if ! command -v apt-get >/dev/null 2>&1; then
+        COMPAT_REASON="Falta apt-get en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+    void)
+      if ! command -v xbps-install >/dev/null 2>&1; then
+        COMPAT_REASON="Falta xbps-install en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+    gentoo)
+      if ! command -v emerge >/dev/null 2>&1 || ! command -v portageq >/dev/null 2>&1; then
+        COMPAT_REASON="Faltan emerge o portageq en ${DISTRO_ID:-tu distro}. No se instalarán paquetes."
+        return 1
+      fi
+      ;;
+  esac
+  return 0
+}
+
+ID=
+ID_LIKE=
+if [ -f "$DWL_OS_RELEASE" ]; then
+  . "$DWL_OS_RELEASE"
+fi
+dwl_detect_distro "${ID:-unknown}" "${ID_LIKE:-}"
+info "Distro detectada: $DISTRO_ID (familia: $FAMILIA)"
+if ! dwl_check_distro_compatibility; then
+  err "$COMPAT_REASON"
+fi
+if [ "$DISTRO_DERIVADA" = "1" ]; then
+  warn "Derivada detectada: $DISTRO_ID. Se usará el camino de $FAMILIA; los nombres de paquetes y repositorios pueden variar."
+fi
 
 # Devuan puede tener varios init instalados a la vez. No basta con encontrar
 # rc-update, runit o /etc/sv: hay que mirar el proceso real de PID 1. El nombre
@@ -320,12 +411,22 @@ if [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
 elif [ "$FAMILIA" = "devuan" ]; then
   detect_devuan_init || err "No se pudo identificar sysvinit, OpenRC o runit en Devuan. No se configurara el inicio de sesion."
   [ "$INIT_SYS" != "systemd" ] || err "Devuan se ejecuta con systemd, que no es compatible con este instalador."
-elif [ -d /run/systemd/system ]; then INIT_SYS=systemd
+elif [ -d "$DWL_SYSTEMD_DIR" ]; then INIT_SYS=systemd
 elif command -v rc-update >/dev/null 2>&1 || [ -x /sbin/rc-update ] || [ -x /usr/sbin/rc-update ]; then INIT_SYS=openrc
 else
   err "No detecte un init compatible (${ID:-tu distro}). No se puede configurar el inicio de sesion."
 fi
 info "Init detectado: $INIT_SYS"
+
+# ---------- FIX 12: credencial sudo viva todo el rato ----------
+# Se pide sudo solo después de validar distro, derivadas e init. Una derivada
+# incompatible termina aquí sin privilegios ni actualizaciones de paquetes.
+sudo -v || err "Necesitas privilegios de sudo para continuar."
+( while :; do sudo -v; sleep 60; done ) >/dev/null 2>&1 &
+SUDO_KEEPALIVE=$!
+trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null' EXIT
+trap 'kill "$SUDO_KEEPALIVE" 2>/dev/null; exit 130' INT TERM
+ok "Credencial sudo cacheada (se renueva sola durante la compilacion)"
 
 # Detectar la sesion antes de configurar servicios: en runit, una sesion
 # abierta obliga a diferir tanto greetd como los servicios base.
@@ -391,7 +492,7 @@ wlr_ultima_tag(){
   printf '%s' "${_t:-0.20.2}"
 }
 if [ "$FAMILIA" = "debian" ] || [ "$FAMILIA" = "devuan" ]; then
-  [ "$FAMILIA" = "devuan" ] || [ -d /run/systemd/system ] || err "Este instalador necesita systemd (tu sistema no lo usa)."
+  [ "$FAMILIA" = "devuan" ] || [ -d "$DWL_SYSTEMD_DIR" ] || err "Este instalador necesita systemd (tu sistema no lo usa)."
   info "Actualizando indice de APT..."
   sudo apt-get $APT_LOCK update -qq >/dev/null 2>&1 || warn "apt-get update reporto errores (revisa la red)"
 elif [ "$FAMILIA" = "gentoo" ]; then
