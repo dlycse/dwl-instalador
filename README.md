@@ -1,6 +1,6 @@
 # dwl-instalador
 
-> ### VERSIÓN 1.0.47
+> ### VERSIÓN 1.0.48
 > - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd), **Devuan** (APT/dpkg + sysvinit, OpenRC o runit), **Artix** (pacman + OpenRC, runit, s6 o dinit), **Alpine** (apk + OpenRC) y **Slackware** (slackpkg/installpkg + scripts rc.d). Admite cualquier derivada Arch/Artix identificada, sin una lista cerrada (ver **Derivadas**).
 > - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo, Artix, Alpine y Slackware siguen pendientes de validación funcional en VM limpias con cada init**; las pruebas con mocks no sustituyen esa validación. La detección de derivadas no equivale a validación funcional en cada distribución.
 > - **Funtoo y los sistemas inmutables (ostree) no están soportados.** Las derivadas Arch/Artix no necesitan figurar en una lista; las derivadas de Alpine/Slackware y las demás familias todavía requieren reconocimiento explícito. La detección no garantiza la compatibilidad funcional de cada distribución.

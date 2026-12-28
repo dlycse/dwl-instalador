@@ -1,10 +1,10 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.47 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
+# install-dwl v1.0.48 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
 # ============================================================
 set +e
 
-VERSION="1.0.47"
+VERSION="1.0.48"
 BUILD="revision: derivadas Arch y Artix sin lista cerrada"
 
 DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
