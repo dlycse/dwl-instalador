@@ -166,6 +166,28 @@ confirm_install(){
   done
 }
 
+# Descarga una fuente sin continuar si git no la crea. Los intentos y la pausa
+# son parametros para poder probar la recuperacion sin esperar en las pruebas.
+clone_source_with_retry(){
+  _csr_name=$1
+  _csr_url=$2
+  _csr_attempts=${3:-2}
+  _csr_delay=${4:-5}
+  _csr_attempt=1
+  while [ "$_csr_attempt" -le "$_csr_attempts" ]; do
+    if [ "$_csr_attempt" -gt 1 ]; then
+      warn "La descarga de $_csr_name falló; reintentando ($_csr_attempt de $_csr_attempts)..."
+      sleep "$_csr_delay"
+    fi
+    if sudo -u "$REAL_USER" git clone "$_csr_url" "$_csr_name"; then
+      [ -d "$_csr_name" ] && return 0
+      warn "git clone termino sin crear el directorio $_csr_name"
+    fi
+    _csr_attempt=$((_csr_attempt + 1))
+  done
+  return 1
+}
+
 DWLB_FONT_SIZE=10
 KB_LAYOUT="latam"
 KB_CONSOLE="la-latin1"
@@ -4464,8 +4486,12 @@ hdr "COMPILAR DWL"
 echo
 info "Compilando dwl..."
 cd "$REAL_HOME" || err "No existe $REAL_HOME"
-[ ! -d dwl ] && sudo -u "$REAL_USER" git clone https://codeberg.org/dwl/dwl.git
-cd dwl || err "No se pudo entrar en $REAL_HOME/dwl"
+if [ ! -d dwl ]; then
+  if ! clone_source_with_retry dwl https://codeberg.org/dwl/dwl.git; then
+    err "No se pudo descargar dwl desde Codeberg. Comprueba la conexión y la disponibilidad del servidor; no se compiló dwl."
+  fi
+fi
+cd "$REAL_HOME/dwl" || err "No se pudo entrar en $REAL_HOME/dwl"
 # Version fijada (1.0.35): dwl main en el commit que se verifico (anclas de config.def.h, dwl.c y config.mk).
 DWL_COMMIT="01db8aea354fe38dea5d4db82285d7dd51b99385"
 sudo -u "$REAL_USER" git cat-file -e "$DWL_COMMIT" 2>/dev/null || sudo -u "$REAL_USER" git fetch -q origin
@@ -4665,8 +4691,12 @@ hdr "COMPILAR DWLB"
 echo
 info "Compilando dwlb (barra de estado)..."
 cd "$REAL_HOME" || exit 1
-[ ! -d dwlb ] && sudo -u "$REAL_USER" git clone https://github.com/kolunmi/dwlb.git
-cd dwlb || err "No se pudo entrar en $REAL_HOME/dwlb"
+if [ ! -d dwlb ]; then
+  if ! clone_source_with_retry dwlb https://github.com/kolunmi/dwlb.git; then
+    err "No se pudo descargar dwlb desde GitHub. Comprueba la conexión y la disponibilidad del servidor; no se compiló dwlb."
+  fi
+fi
+cd "$REAL_HOME/dwlb" || err "No se pudo entrar en $REAL_HOME/dwlb"
 # Fijar dwlb al commit conocido (y compatible con el parche de compatibilidad de arriba)
 sudo -u "$REAL_USER" git fetch -q origin 2>/dev/null
 sudo -u "$REAL_USER" git checkout -q --detach "$DWLB_COMMIT" 2>/dev/null \
