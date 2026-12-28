@@ -1,11 +1,11 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.45 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
+# install-dwl v1.0.46 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
 # ============================================================
 set +e
 
-VERSION="1.0.45"
-BUILD="revision: init nativos de Artix, Alpine y Slackware"
+VERSION="1.0.46"
+BUILD="revision: pipe de estado de dwl y dwlb al iniciar sesion"
 
 DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
 DWL_SKIP_NERD_FONTS=${DWL_SKIP_NERD_FONTS:-0}
@@ -4826,14 +4826,41 @@ sudo tee /usr/local/bin/dwl-status-runner >/dev/null <<'RUN'
 # La barra lee ~/.config/dwlb/config (una opcion por linea; '#' = comentario).
 # Con el parche IPC de dwl (/usr/local/share/dwl/ipc) usa -ipc, que marca el
 # tag activo; si no, -no-ipc.
-# Vigilante: si la barra se cierra (Super+W la oculta) la sesion NO se
-# cae: el bucle la relanza en cuanto toque. dwl mata este grupo al salir.
-SB=""; PB=""
+# dwl escribe el estado en el stdin de este script. Sin IPC lo consume dwlb;
+# con IPC lo drena un proceso aparte porque dwlb no lee stdin.
+# Vigilante: si la barra se cierra la sesion NO se cae: el bucle la relanza.
+SB=""; PB=""; DP=""
 HIDDEN="$HOME/.cache/dwlb-hidden"
 CONF="$HOME/.config/dwlb/config"
-clean(){ [ -n "$PB" ] && kill "$PB" 2>/dev/null; [ -n "$SB" ] && kill "$SB" 2>/dev/null; wait 2>/dev/null; }
+clean(){
+  [ -n "$PB" ] && kill "$PB" 2>/dev/null
+  [ -n "$DP" ] && kill "$DP" 2>/dev/null
+  [ -n "$SB" ] && kill "$SB" 2>/dev/null
+  wait 2>/dev/null
+}
 trap clean EXIT
 mkdir -p "$HOME/Pictures" "$HOME/.cache"
+
+# dwl conecta este stdin a un pipe. Guardalo ANTES de lanzar comandos en
+# segundo plano: en un shell no interactivo estos reciben /dev/null si no hay
+# una redirection explicita. fd 0 queda cerrado en el runner para que nadie
+# mas consuma el estado por accidente.
+exec 3<&0 || exit 1
+IPC=0
+if [ -f /usr/local/share/dwl/ipc ]; then
+  IPC=1
+  # dwlb -ipc no lee stdin: recibe /dev/null y el pipe se drena aparte.
+  # Asi dwl no se bloquea y dwlb no depende de un EOF del pipe de estado.
+  cat <&3 3<&- >/dev/null 2>&1 &
+  DP=$!
+  exec <&-
+  exec 3<&-
+else
+  # Sin IPC, dwlb si lee el pipe. El runner conserva fd 3 para relanzarlo;
+  # dwlb recibe una copia en fd 0 y no hereda el descriptor adicional.
+  exec <&-
+fi
+
 if [ -f "$HOME/Pictures/wallpaper.jpg" ] && command -v swaybg >/dev/null; then
   swaybg -i "$HOME/Pictures/wallpaper.jpg" -m fill < /dev/null >/dev/null 2>&1 & SB=$!
 fi
@@ -4845,20 +4872,34 @@ if [ -f "$CONF" ]; then
     eval "set -- \"\$@\" $L"
   done < "$CONF"
 fi
-if [ -f /usr/local/share/dwl/ipc ]; then set -- -ipc "$@"; else set -- -no-ipc "$@"; fi
-# Sin -ipc, dwlb lee stdin y SALE si llega a EOF: se mantiene abierto un FIFO
-FIFO="$HOME/.cache/dwlb-stdin.$$"
-mkfifo "$FIFO" && exec 3<>"$FIFO" && rm -f "$FIFO"
+# El modo elegido aqui debe ser el ultimo: una opcion IPC del archivo no puede
+# cambiar el contrato sobre quien lee el pipe.
+if [ "$IPC" -eq 1 ]; then
+  set -- "$@" -ipc
+else
+  set -- "$@" -no-ipc
+fi
+if [ -f "$HIDDEN" ]; then
+  set -- "$@" -hidden
+fi
 while :; do
-  # 1) barra: arriba salvo que este oculta con Super+W
-  if [ -f "$HIDDEN" ]; then
-    if [ -n "$PB" ]; then kill "$PB" 2>/dev/null; PB=""; fi
-  elif [ -z "$PB" ] || ! kill -0 "$PB" 2>/dev/null; then
-    dwlb "$@" <&3 & PB=$!
+  if [ -z "$PB" ] || ! kill -0 "$PB" 2>/dev/null; then
+    if [ "$IPC" -eq 1 ]; then
+      dwlb "$@" </dev/null &
+    else
+      # <&3 conserva el pipe de dwl; 3<&- evita heredar otro descriptor.
+      dwlb "$@" <&3 3<&- &
+    fi
+    PB=$!
     sleep 1
   fi
-  # 2) una linea de estado cada 5 s (dwlb -status la envia a la barra en marcha)
   if [ -n "$PB" ]; then
+    # Ocultar por socket sin matar dwlb: debe seguir leyendo el estado.
+    # Al mostrar, dwlb-toggle envia show; no hace falta reabrirla aqui.
+    if [ -f "$HIDDEN" ]; then
+      dwlb -hide all >/dev/null 2>&1
+    fi
+    # Una linea de estado personalizada cada 5 s.
     dwlb -status all "$(dwlb-status)" 2>/dev/null
   fi
   sleep 5
@@ -4869,25 +4910,34 @@ sudo chmod +x /usr/local/bin/dwl-status-runner
 # ---------- Super+W: ocultar/mostrar barra · Super+Shift+W: arriba/abajo ----------
 sudo tee /usr/local/bin/dwlb-toggle >/dev/null <<'TOG'; sudo chmod +x /usr/local/bin/dwlb-toggle
 #!/bin/sh
-# Oculta o muestra la barra. El runner la relanza en ~1 s.
+# Oculta o muestra la barra sin matar dwlb: debe seguir leyendo el estado de dwl.
 F="$HOME/.cache/dwlb-hidden"
 mkdir -p "$HOME/.cache"
-if [ -f "$F" ]; then rm -f "$F"; else : > "$F"; pkill -x dwlb 2>/dev/null; fi
+if [ -f "$F" ]; then
+  rm -f "$F"
+  dwlb -show all >/dev/null 2>&1
+else
+  : > "$F"
+  dwlb -hide all >/dev/null 2>&1
+fi
 exit 0
 TOG
 sudo tee /usr/local/bin/dwlb-flip >/dev/null <<'FLIP'; sudo chmod +x /usr/local/bin/dwlb-flip
 #!/bin/sh
-# Mueve la barra arriba/abajo comentando '-no-bottom' en la config.
+# Mueve la barra por socket, sin detener al lector del estado de dwl.
+# Conserve '-no-bottom' para que el proximo inicio respete la posicion elegida.
 C="$HOME/.config/dwlb/config"
 mkdir -p "$HOME/.config/dwlb"; [ -f "$C" ] || : > "$C"
 if grep -q '^[[:space:]]*-no-bottom' "$C"; then
   sed -i 's|^[[:space:]]*-no-bottom|#-no-bottom|' "$C"
+  dwlb -set-top all >/dev/null 2>&1
 elif grep -q '^#-no-bottom' "$C"; then
   sed -i 's|^#-no-bottom|-no-bottom|' "$C"
+  dwlb -set-bottom all >/dev/null 2>&1
 else
   echo '-no-bottom' >> "$C"
+  dwlb -set-bottom all >/dev/null 2>&1
 fi
-pkill -x dwlb 2>/dev/null
 exit 0
 FLIP
 ok "Scripts de barra: dwlb-toggle (Super+W) y dwlb-flip (Super+Shift+W)"

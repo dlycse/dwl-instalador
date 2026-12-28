@@ -1,6 +1,6 @@
 # dwl-instalador
 
-> ### VERSIÓN 1.0.45
+> ### VERSIÓN 1.0.46
 > - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd), **Devuan** (APT/dpkg + sysvinit, OpenRC o runit), **Artix** (pacman + OpenRC, runit, s6 o dinit), **Alpine** (apk + OpenRC) y **Slackware** (slackpkg/installpkg + scripts rc.d). También detecta derivadas comunes de esas familias (ver **Derivadas**).
 > - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo, Artix, Alpine y Slackware siguen pendientes de validación funcional en VM limpias con cada init**; las pruebas con mocks no sustituyen esa validación. La detección de derivadas no equivale a validación funcional en cada distribución.
 > - **Funtoo y los sistemas inmutables (ostree) no están soportados.** Las derivadas Artix/Alpine/Slackware no enumeradas se rechazan antes de instalar paquetes; la compatibilidad de las distribuciones base no se extiende automáticamente a cualquier derivada.
@@ -414,12 +414,21 @@ cp /ruta/de/mi-fondo.png ~/Pictures/wallpaper.jpg
 
 ### Diagnóstico de la sesión
 
-Si algo no arranca al entrar a dwl:
+Si algo no arranca al entrar a dwl, comprueba desde otra tty:
 
 ```bash
-cat ~/.cache/dwl-runner.log          # salida de la barra y el fondo
-pgrep -af 'swaybg|dwlb'              # confirma que estén corriendo
+pgrep -af 'dwl|dwlb|dwl-status-runner|swaybg'
+ls -l /usr/local/share/dwl/ipc       # marca si el instalador compilo IPC
+cat ~/.cache/dwl-runner.log 2>/dev/null  # disponible en Fedora/Nobara
 ```
+
+El runner recibe en `stdin` el pipe de estado de `dwl`. Sin IPC, `dwlb` lo
+consume directamente; con IPC, un drenaje separado lo consume porque `dwlb`
+no lee `stdin`. Ocultar o mover la barra usa su socket, no `pkill`, para no
+interrumpir ese lector. Si la pantalla queda solo con fondo y cursor, guarda
+la salida de `pgrep`, el log de `greetd` y el init/distribución: la captura no
+identifica por sí sola si falló `greetd`, `dwl`, el runner, `dwlb` o `swaybg`.
+Las pruebas con mocks no sustituyen esa validación en el equipo.
 
 ---
 
@@ -461,9 +470,13 @@ sh tests/gentoo-tests.sh
 sh tests/distro-tests.sh
 sh tests/nonsystemd-tests.sh
 sh tests/slackware-tests.sh
+sh tests/session-tests.sh
 ```
 
-Las pruebas no necesitan root ni instalan paquetes. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. La suite de distribuciones comprueba las familias y derivadas comunes, los requisitos de systemd/gestores, el rechazo de MX Linux sin systemd y de sistemas ostree, y que las derivadas no enumeradas se rechazan antes de llamar a `sudo`, a un gestor de paquetes o a comandos de red. La suite `nonsystemd-tests.sh` cubre los cuatro init de Artix, Alpine OpenRC, los scripts y el runlevel de Slackware, la reutilización de aliases y bundles nativos (`logind`, `chrony`/`chronyd`), los hooks diferidos de runit y la conservación de hooks personalizados de Slackware. La suite `slackware-tests.sh` comprueba `slackpkg`, `installpkg`, las dependencias obligatorias y opcionales, y que `loginctl` no se confunde con elogind. CI ejecuta las cinco suites con `dash` y `bash`, además de las comprobaciones de sintaxis; ShellCheck queda como revisión informativa.
+Las pruebas no necesitan root ni instalan paquetes. La suite `session-tests.sh`
+verifica con `dash` y `bash` que `dwlb -no-ipc` recibe el pipe de estado y que
+el drenaje de `-ipc` lo consume, además de que los controles de la barra no
+matan el proceso. La suite de Devuan cubre la detección de sysvinit, OpenRC con sysvinit como PID 1 y runit; los comandos de servicio; las plantillas greetd y el respaldo `agreety`; los enlaces runit; los overrides que impiden la emulación SysV; el modo diferido sin llamar a `sv`, `trigger_sv` o `rc-service`; las simulaciones APT con `libsystemd0`, PipeWire/WirePlumber y cambios de init; el keymap XKB y la conservación de servicios nativos. La suite de Gentoo comprueba los helpers de USE flags, la vista previa de `emerge`, la selección y omisión de Firefox, la detección de navegador para `Super+B`, el filtrado de paquetes opcionales, la selección de fuente y el VT. La suite de distribuciones comprueba las familias y derivadas comunes, los requisitos de systemd/gestores, el rechazo de MX Linux sin systemd y de sistemas ostree, y que las derivadas no enumeradas se rechazan antes de llamar a `sudo`, a un gestor de paquetes o a comandos de red. La suite `nonsystemd-tests.sh` cubre los cuatro init de Artix, Alpine OpenRC, los scripts y el runlevel de Slackware, la reutilización de aliases y bundles nativos (`logind`, `chrony`/`chronyd`), los hooks diferidos de runit y la conservación de hooks personalizados de Slackware. La suite `slackware-tests.sh` comprueba `slackpkg`, `installpkg`, las dependencias obligatorias y opcionales, y que `loginctl` no se confunde con elogind. CI ejecuta estas suites con `dash` y `bash`, además de las comprobaciones de sintaxis; ShellCheck queda como revisión informativa.
 
 **Validación funcional en Devuan real:** confirmada mediante instalación y reinicio. Las pruebas con mocks complementan esa validación, pero no sustituyen una prueba en otras versiones o configuraciones de init. **Gentoo, Artix, Alpine y Slackware:** las pruebas con mocks no sustituyen una VM limpia con cada init y release; esa validación sigue pendiente. Las pruebas con mocks no sustituyen una matriz de instalaciones en máquina virtual por familia e init; por tanto, «admitida» no significa «probada» para todas las configuraciones y la compatibilidad de derivadas sigue sujeta a validación en cada sistema. Funtoo y los sistemas inmutables ostree no están soportados.
 
