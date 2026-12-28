@@ -195,6 +195,38 @@ clone_source_with_retry(){
   return 1
 }
 
+# Clona en un directorio temporal perteneciente al usuario y lo movera al
+# destino definitivo con sudo. Asi un HOME propiedad de root no obliga a
+# ejecutar git clone (y sus filtros) como root.
+clone_source_to_home(){
+  _csh_name=$1
+  _csh_url=$2
+  _csh_dest=$3
+  _csh_attempts=${4:-2}
+  _csh_delay=${5:-5}
+  _csh_stage=$(sudo -u "$REAL_USER" mktemp -d "${TMPDIR:-/tmp}/dwl-source.XXXXXX" 2>/dev/null) || {
+    warn "No se pudo crear un directorio temporal para $_csh_name; revisa TMPDIR y permisos."
+    return 1
+  }
+  if ! (CDPATH= cd -- "$_csh_stage" && \
+        clone_source_with_retry "$_csh_name" "$_csh_url" "$_csh_attempts" "$_csh_delay"); then
+    sudo -u "$REAL_USER" rm -rf "$_csh_stage"
+    return 1
+  fi
+  if [ -e "$_csh_dest" ]; then
+    warn "El destino $_csh_dest ya existe; no se sobrescrira."
+    sudo -u "$REAL_USER" rm -rf "$_csh_stage"
+    return 1
+  fi
+  if ! sudo mkdir -p "${_csh_dest%/*}" || ! sudo mv "$_csh_stage/$_csh_name" "$_csh_dest"; then
+    warn "No se pudo mover $_csh_name a $_csh_dest; revisa los permisos de ${_csh_dest%/*}."
+    sudo -u "$REAL_USER" rm -rf "$_csh_stage"
+    return 1
+  fi
+  sudo -u "$REAL_USER" rm -rf "$_csh_stage"
+  [ -d "$_csh_dest" ]
+}
+
 DWLB_FONT_SIZE=10
 KB_LAYOUT="latam"
 KB_CONSOLE="la-latin1"
@@ -4554,8 +4586,10 @@ echo
 info "Compilando dwl..."
 cd "$REAL_HOME" || err "No existe $REAL_HOME"
 if [ ! -d dwl ]; then
-  if ! clone_source_with_retry dwl https://codeberg.org/dwl/dwl.git; then
-    err "No se pudo descargar dwl desde Codeberg. Comprueba la conexión y la disponibilidad del servidor; no se compiló dwl."
+  if ! clone_source_to_home dwl https://github.com/djpohly/dwl.git "$REAL_HOME/dwl"; then
+    if ! clone_source_to_home dwl https://codeberg.org/dwl/dwl.git "$REAL_HOME/dwl"; then
+      err "No se pudo descargar dwl desde GitHub o Codeberg. Revisa los permisos de $REAL_HOME y la conexión; no se compiló dwl."
+    fi
   fi
 fi
 cd "$REAL_HOME/dwl" || err "No se pudo entrar en $REAL_HOME/dwl"
@@ -4759,8 +4793,8 @@ echo
 info "Compilando dwlb (barra de estado)..."
 cd "$REAL_HOME" || exit 1
 if [ ! -d dwlb ]; then
-  if ! clone_source_with_retry dwlb https://github.com/kolunmi/dwlb.git; then
-    err "No se pudo descargar dwlb desde GitHub. Comprueba la conexión y la disponibilidad del servidor; no se compiló dwlb."
+  if ! clone_source_to_home dwlb https://github.com/kolunmi/dwlb.git "$REAL_HOME/dwlb"; then
+    err "No se pudo descargar dwlb en $REAL_HOME/dwlb. Revisa los permisos del home y la conexión; no se compiló dwlb."
   fi
 fi
 cd "$REAL_HOME/dwlb" || err "No se pudo entrar en $REAL_HOME/dwlb"

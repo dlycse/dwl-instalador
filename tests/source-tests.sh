@@ -44,14 +44,16 @@ info(){ :; }
 REAL_USER=test-user
 export REAL_USER
 
-# Extrae la función real del instalador; no se duplica su implementación.
-awk -v fn=clone_source_with_retry '
-  $0 ~ "^" fn "\\(\\)\\{" { p=1 }
-  p { print }
-  p && /^\}/ { exit }
-' "$INSTALLER" > "$TMP_ROOT/clone_source_with_retry.sh" || exit 1
-[ -s "$TMP_ROOT/clone_source_with_retry.sh" ] || exit 1
-. "$TMP_ROOT/clone_source_with_retry.sh" || exit 1
+# Extrae las funciones reales del instalador; no duplica su implementación.
+for fn in clone_source_with_retry clone_source_to_home; do
+  awk -v fn="$fn" '
+    $0 ~ "^" fn "\\(\\)\\{" { p=1 }
+    p { print }
+    p && /^\}/ { exit }
+  ' "$INSTALLER" > "$TMP_ROOT/$fn.sh" || exit 1
+  [ -s "$TMP_ROOT/$fn.sh" ] || exit 1
+  . "$TMP_ROOT/$fn.sh" || exit 1
+done
 
 TEST_N=0
 FAILURES=0
@@ -124,14 +126,69 @@ test_clone_requires_created_directory(){
   )
 }
 
+test_clone_moves_without_clone_as_root(){
+  (
+    setup_case "$TMP_ROOT/to-home" || exit 1
+    HOME_DIR="$TMP_ROOT/to-home/home"
+    STAGE="$TMP_ROOT/to-home/stage"
+    mkdir -p "$HOME_DIR" "$STAGE" || exit 1
+    REAL_HOME="$HOME_DIR"
+    cd "$STAGE" || exit 1
+    cat > "$MOCK_BIN/sudo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SUDO_LOG"
+if [ "${1:-}" = "-u" ]; then
+  shift 2
+else
+  [ "${1:-}" = "git" ] && exit 1
+fi
+exec "$@"
+EOF
+    cat > "$MOCK_BIN/mktemp" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "-d" ] && shift
+template=$1
+template=${template#"${TMPDIR:-/tmp}"}
+exec /usr/bin/mktemp -d "$REWRITE_STAGE$template"
+EOF
+    chmod +x "$MOCK_BIN/sudo" "$MOCK_BIN/mktemp" || exit 1
+    SUDO_LOG="$TMP_ROOT/to-home/sudo.log"
+    REWRITE_STAGE="$STAGE"
+    export SUDO_LOG REWRITE_STAGE
+    SUCCESS_ON=1
+    export SUCCESS_ON
+    clone_source_to_home dwl https://example.invalid/dwl.git "$HOME_DIR/dwl" 1 0 || exit 1
+    if [ ! -d "$HOME_DIR/dwl/.git" ]; then
+      echo 'destino no creado; sudo:' >&2
+      cat "$SUDO_LOG" >&2
+      exit 1
+    fi
+    if ! grep -Fq ' clone ' "$SUDO_LOG"; then
+      echo 'git no registrado' >&2
+      exit 1
+    fi
+    if grep -Eq '(^| )git clone ' "$SUDO_LOG" && ! grep -Fq -- '-u test-user git clone ' "$SUDO_LOG"; then
+      echo 'git clone no se ejecuto como el usuario destino' >&2
+      exit 1
+    fi
+    grep -Fq -- '-u test-user git clone ' "$SUDO_LOG" || exit 1
+    if ! grep -Fq 'mv ' "$SUDO_LOG"; then
+      echo 'movimiento final no registrado' >&2
+      exit 1
+    fi
+  )
+}
+
 test_installer_guards_both_source_downloads(){
-  grep -Fq 'if ! clone_source_with_retry dwl https://codeberg.org/dwl/dwl.git; then' "$INSTALLER" || return 1
-  grep -Fq 'if ! clone_source_with_retry dwlb https://github.com/kolunmi/dwlb.git; then' "$INSTALLER"
+  grep -Fq 'if ! clone_source_to_home dwl https://github.com/djpohly/dwl.git "$REAL_HOME/dwl"; then' "$INSTALLER" || return 1
+  grep -Fq 'if ! clone_source_to_home dwlb https://github.com/kolunmi/dwlb.git "$REAL_HOME/dwlb"; then' "$INSTALLER" || return 1
+  grep -Fq 'if ! clone_source_to_home dwl https://codeberg.org/dwl/dwl.git "$REAL_HOME/dwl"; then' "$INSTALLER"
 }
 
 run_test 'Clone retries a transient failure' test_clone_retries_transient_failure
 run_test 'Clone stops after failed attempts' test_clone_stops_after_failed_attempts
 run_test 'Clone requires the source directory' test_clone_requires_created_directory
+run_test 'Clone avoids root checkout and moves safely' test_clone_moves_without_clone_as_root
 run_test 'Installer guards dwl and dwlb downloads' test_installer_guards_both_source_downloads
 
 printf '1..%d\n' "$TEST_N"
