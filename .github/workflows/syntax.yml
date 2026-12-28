@@ -54,3 +54,8 @@ jobs:
         run: |
           dash tests/slackware-tests.sh
           bash tests/slackware-tests.sh
+
+      - name: Session status pipe tests (no root)
+        run: |
+          dash tests/session-tests.sh
+          bash tests/session-tests.sh

@@ -1,6 +1,6 @@
 # ⌨️ Atajos de teclado — dwl + dwlb
 
-Lista de los atajos que **realmente configura** el instalador (**v1.0.44**). Si algo de aquí no coincide con tu equipo, tu copia del instalador es anterior: vuelve a ejecutarlo.
+Lista de los atajos que **realmente configura** el instalador (**v1.0.46**). Si algo de aquí no coincide con tu equipo, tu copia del instalador es anterior: vuelve a ejecutarlo.
 
 > **¿Qué es "Super"?** Es la tecla con el logo de **Windows** ⊞ (en teclados de Mac es **⌘ Command**).
 
@@ -127,6 +127,8 @@ Lista de los atajos que **realmente configura** el instalador (**v1.0.44**). Si 
 | `Ctrl` + `Alt` + `F1` … `F12` | Cambiar de **consola (tty)** |
 | `Super` + `W` | **Ocultar / mostrar** la barra |
 | `Super` + `Shift` + `W` | **Mover la barra** arriba / abajo |
+
+> La barra se oculta y se mueve por su socket, sin detener `dwlb`: debe seguir recibiendo el estado de `dwl`.
 
 > ⚠️ **No borres los `Ctrl` + `Alt` + `Fx`.** Si dwl se congela, son la única forma de salir a una consola para hacer `sudo reboot`.
 
