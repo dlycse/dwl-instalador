@@ -1,6 +1,6 @@
 # ⌨️ Atajos de teclado — dwl + dwlb
 
-Lista de los atajos que **realmente configura** el instalador (**v1.0.46**). Si algo de aquí no coincide con tu equipo, tu copia del instalador es anterior: vuelve a ejecutarlo.
+Lista de los atajos que **realmente configura** el instalador (**v1.0.47**). Si algo de aquí no coincide con tu equipo, tu copia del instalador es anterior: vuelve a ejecutarlo.
 
 > **¿Qué es "Super"?** Es la tecla con el logo de **Windows** ⊞ (en teclados de Mac es **⌘ Command**).
 
