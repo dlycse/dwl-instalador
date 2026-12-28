@@ -1,11 +1,11 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.46 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
+# install-dwl v1.0.47 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
 # ============================================================
 set +e
 
-VERSION="1.0.46"
-BUILD="revision: pipe de estado de dwl y dwlb al iniciar sesion"
+VERSION="1.0.47"
+BUILD="revision: derivadas Arch y Artix sin lista cerrada"
 
 DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
 DWL_SKIP_NERD_FONTS=${DWL_SKIP_NERD_FONTS:-0}
@@ -15,11 +15,12 @@ usage(){
 Uso: ./install-dwl.sh [--without-firefox] [--without-nerd-fonts] [--help]
 
 Instala dwl + dwlb en Void, Arch, Fedora/Nobara, Debian/Ubuntu, Gentoo, Devuan,
-Artix, Alpine y Slackware. También detecta derivadas comunes; no es compatibilidad
-universal. Devuan admite sysvinit, OpenRC y runit. Artix usa OpenRC, runit, s6 o
+Artix, Alpine y Slackware. Admite cualquier derivada Arch/Artix identificada por
+ID, ID_LIKE o las señales de pacman; no es compatibilidad universal garantizada.
+Devuan admite sysvinit, OpenRC y runit. Artix usa OpenRC, runit, s6 o
 dinit; Alpine usa OpenRC; Slackware usa pkgtools y scripts rc.d. No se instala ni
 cambia el init activo. Funtoo y los sistemas inmutables (ostree) no estan soportados;
-las derivadas no enumeradas se explican antes de pedir sudo o instalar paquetes.
+las derivadas incompatibles se explican antes de pedir sudo o instalar paquetes.
 MX Linux requiere systemd; con sysvinit se rechaza.
 Es interactivo: pregunta teclado, zona horaria, kernel (Void), si instalar
 Firefox y Nerd Fonts, y gestor de sesion. Sin Nerd Fonts, la barra y la
@@ -82,6 +83,12 @@ DWL_DEVUAN_SBIN=${DWL_DEVUAN_SBIN:-/sbin}
 DWL_OS_RELEASE=${DWL_OS_RELEASE:-/etc/os-release}
 DWL_SYSTEMD_DIR=${DWL_SYSTEMD_DIR:-/run/systemd/system}
 DWL_OSTREE_BOOTED=${DWL_OSTREE_BOOTED:-/run/ostree-booted}
+# Senales de un sistema Arch/Artix cuando ID_LIKE esta vacio o es desconocido.
+# Los prefijos son para las pruebas; no cambian los paquetes ni el sistema.
+DWL_ARCH_RELEASE=${DWL_ARCH_RELEASE:-/etc/arch-release}
+DWL_ARTIX_RELEASE=${DWL_ARTIX_RELEASE:-/etc/artix-release}
+DWL_PACMAN_CONF=${DWL_PACMAN_CONF:-/etc/pacman.conf}
+DWL_PACMAN_DB=${DWL_PACMAN_DB:-/var/lib/pacman/local}
 # Rutas del init nativo de Artix, Alpine y Slackware. Los prefijos son
 # exclusivamente para las pruebas con un root temporal; el instalador usa /etc,
 # /run, /var, /usr y /sbin de forma predeterminada.
@@ -205,8 +212,10 @@ info "Usuario destino: $REAL_USER   HOME: $REAL_HOME"
 
 hdr "DETECCION DEL SISTEMA"
 # ---------- Deteccion de distro y derivadas ----------
-# DISTRO_DERIVADA: 0 = base, 1 = derivada común admitida, 2 = derivada
-# desconocida (se explica y se detiene), 3 = incompatible explícitamente.
+# DISTRO_DERIVADA: 0 = base, 1 = derivada admitida por su familia,
+# 2 = derivada de otra familia no admitida, 3 = incompatible explícitamente.
+# Arch y Artix no tienen una lista cerrada: un nombre nuevo se acepta cuando
+# ID o ID_LIKE lo identifica como perteneciente a esas familias.
 dwl_detect_distro(){
   _dd_id=${1:-unknown}
   _dd_like=${2:-}
@@ -214,9 +223,10 @@ dwl_detect_distro(){
   DISTRO_LIKE=$_dd_like
   FAMILIA=unknown
   DISTRO_DERIVADA=2
+  ARCH_NATIVE_CANDIDATE=0
   case "$_dd_id" in
     void) FAMILIA=void; DISTRO_DERIVADA=0 ;;
-    arch) FAMILIA=arch; DISTRO_DERIVADA=0 ;;
+    arch|archlinux) FAMILIA=arch; DISTRO_DERIVADA=0 ;;
     fedora) FAMILIA=fedora; DISTRO_DERIVADA=0 ;;
     gentoo) FAMILIA=gentoo; DISTRO_DERIVADA=0 ;;
     devuan) FAMILIA=devuan; DISTRO_DERIVADA=0 ;;
@@ -225,33 +235,66 @@ dwl_detect_distro(){
     alpine) FAMILIA=alpine; DISTRO_DERIVADA=0 ;;
     slackware) FAMILIA=slackware; DISTRO_DERIVADA=0 ;;
     funtoo) FAMILIA="funtoo"; DISTRO_DERIVADA=3 ;;
-    manjaro|endeavouros|garuda|archcraft|cachyos|arcolinux|parabola)
-      FAMILIA=arch; DISTRO_DERIVADA=1 ;;
     nobara) FAMILIA=fedora; DISTRO_DERIVADA=1 ;;
     linuxmint|pop|zorin|elementary|kali|raspbian|neon|mx|deepin|kubuntu|xubuntu|lubuntu|ubuntu-mate|ubuntu-budgie|ubuntustudio)
       FAMILIA=debian; DISTRO_DERIVADA=1 ;;
     *)
-      case "$_dd_like" in
-        # No hay una lista de derivadas Artix/Alpine/Slackware validada.
-        # ID_LIKE sirve para explicar la familia, no para aceptar cualquier
-        # derivada como si sus paquetes y servicios fueran equivalentes.
-        *artix*) FAMILIA=artix ;;
-        *alpine*) FAMILIA=alpine ;;
-        *slackware*) FAMILIA=slackware ;;
-        *funtoo*) FAMILIA=funtoo; DISTRO_DERIVADA=3 ;;
-        *arch*) FAMILIA=arch ;;
-        *void*) FAMILIA=void ;;
-        *gentoo*) FAMILIA=gentoo ;;
-        *devuan*) FAMILIA=devuan ;;
-        *debian*|*ubuntu*) FAMILIA=debian ;;
-        *fedora*) FAMILIA=fedora ;;
+      # ID_LIKE es una lista de IDs separados por espacios. Hay que reconocer
+      # esos IDs, no buscar "arch" dentro de cualquier nombre.
+      _dd_like_spaced=" $_dd_like "
+      case "$_dd_like_spaced" in
+        *" artix "*) FAMILIA=artix; DISTRO_DERIVADA=1 ;;
+        *" alpine "*) FAMILIA=alpine ;;
+        *" slackware "*) FAMILIA=slackware ;;
+        *" funtoo "*) FAMILIA=funtoo; DISTRO_DERIVADA=3 ;;
+        *" arch "*) FAMILIA=arch; DISTRO_DERIVADA=1 ;;
+        *" void "*) FAMILIA=void ;;
+        *" gentoo "*) FAMILIA=gentoo ;;
+        *" devuan "*) FAMILIA=devuan ;;
+        *" debian "*|*" ubuntu "*) FAMILIA=debian ;;
+        *" fedora "*) FAMILIA=fedora ;;
       esac
+      # Un ID nuevo también puede llevar la marca como componente de su
+      # nombre (my-arch, arch-linux, my-artix). No se acepta una coincidencia
+      # parcial dentro de otra palabra, como "notarch".
+      if [ "$FAMILIA" = "unknown" ]; then
+        case "$_dd_id" in
+          artix-*|*-artix|*-artix-*) FAMILIA=artix; DISTRO_DERIVADA=1 ;;
+          arch-*|*-arch|*-arch-*) FAMILIA=arch; DISTRO_DERIVADA=1 ;;
+        esac
+      fi
+      # Algunos derivados no completan ID_LIKE. arch-release, artix-release,
+      # pacman.conf o la base local de pacman aportan una senal real; no basta
+      # con tener el ejecutable pacman en una distribucion distinta.
+      if [ "$FAMILIA" = "unknown" ]; then
+        if [ -e "${DWL_ARTIX_RELEASE:-/etc/artix-release}" ]; then
+          FAMILIA=artix; DISTRO_DERIVADA=1
+        elif [ -e "${DWL_ARCH_RELEASE:-/etc/arch-release}" ] || \
+             [ -f "${DWL_PACMAN_CONF:-/etc/pacman.conf}" ]; then
+          FAMILIA=arch; DISTRO_DERIVADA=1
+        else
+          # La base local de pacman también sirve si falta pacman.conf. La
+          # entrada filesystem es del sistema base, no de un paquete opcional.
+          for _dd_pkg in "${DWL_PACMAN_DB:-/var/lib/pacman/local}"/filesystem-*; do
+            if [ -d "$_dd_pkg" ]; then
+              FAMILIA=arch; DISTRO_DERIVADA=1
+              break
+            fi
+          done
+        fi
+      fi
       ;;
   esac
+  # Toda derivada de Arch/Artix queda admitida por su familia, sin importar
+  # si su nombre figura o no en documentación o en una lista previa.
+  if [ "$FAMILIA" = "arch" ] || [ "$FAMILIA" = "artix" ]; then
+    [ "$DISTRO_DERIVADA" = "0" ] || [ "$DISTRO_DERIVADA" = "3" ] || DISTRO_DERIVADA=1
+  fi
 }
 
-# Comprueba requisitos antes de cualquier operación Privilegiada. Las derivadas
-# conocidas usan el camino de su familia; las desconocidas no se intentan.
+# Comprueba requisitos antes de cualquier operación Privilegiada. Arch y Artix
+# admiten cualquier derivada identificada; las demás familias conservan su
+# reconocimiento explícito y las comprobaciones de paquetes e init.
 dwl_check_distro_compatibility(){
   COMPAT_REASON=""
   if [ "$FAMILIA" = "unknown" ]; then
@@ -265,7 +308,7 @@ dwl_check_distro_compatibility(){
     esac
     return 1
   fi
-  if [ "${DISTRO_DERIVADA:-2}" = "2" ]; then
+  if [ "${DISTRO_DERIVADA:-2}" = "2" ] && [ "$FAMILIA" != "arch" ] && [ "$FAMILIA" != "artix" ]; then
     COMPAT_REASON="Detectamos ${DISTRO_ID:-unknown} como derivada de $FAMILIA, pero no está entre las derivadas comunes admitidas. Sus paquetes, repositorios o servicios pueden diferir. No se instalarán paquetes; usa la distribución base o reporta la derivada."
     return 1
   fi
@@ -278,8 +321,15 @@ dwl_check_distro_compatibility(){
   case "$FAMILIA" in
     arch|fedora|debian)
       if [ ! -d "$DWL_SYSTEMD_DIR" ]; then
-        COMPAT_REASON="Este instalador necesita systemd (${DISTRO_ID:-tu distro} usa la familia $FAMILIA y no lo tiene activo). No se instalarán paquetes; revisa el init de tu sistema."
-        return 1
+        # Una derivada Arch puede usar OpenRC, runit, s6 o dinit (como
+        # Artix). No la descartamos por systemd: se comprueba el init real
+        # antes de sudo y solo se usa una ruta nativa positiva.
+        if [ "$FAMILIA" = "arch" ] && [ "${DISTRO_DERIVADA:-2}" != "0" ]; then
+          ARCH_NATIVE_CANDIDATE=1
+        else
+          COMPAT_REASON="Este instalador necesita systemd (${DISTRO_ID:-tu distro} usa la familia $FAMILIA y no lo tiene activo). No se instalarán paquetes; revisa el init de tu sistema."
+          return 1
+        fi
       fi
       ;;
   esac
@@ -348,7 +398,7 @@ if ! dwl_check_distro_compatibility; then
   err "$COMPAT_REASON"
 fi
 if [ "$DISTRO_DERIVADA" = "1" ]; then
-  warn "Derivada detectada: $DISTRO_ID. Se comprobará el camino de $FAMILIA; los nombres de paquetes y repositorios pueden variar."
+  warn "Derivada detectada: $DISTRO_ID. Se comprobarán el gestor de paquetes, el init y los repositorios de $FAMILIA; los nombres de paquetes y repositorios pueden variar."
 fi
 
 # Devuan puede tener varios init instalados a la vez. No basta con encontrar
@@ -598,6 +648,23 @@ if [ "$FAMILIA" = "void" ]; then INIT_SYS=runit
 elif [ "$FAMILIA" = "devuan" ]; then
   detect_devuan_init || err "No se pudo identificar sysvinit, OpenRC o runit en Devuan. No se configurara el inicio de sesion."
   [ "$INIT_SYS" != "systemd" ] || err "Devuan se ejecuta con systemd, que no es compatible con este instalador."
+elif [ "$FAMILIA" = "arch" ] && [ "${ARCH_NATIVE_CANDIDATE:-0}" = "1" ]; then
+  # Una derivada Arch sin systemd solo avanza si PID 1 o sus directorios
+  # identifican un init nativo. Así no se convierte un Arch incompleto en
+  # Artix por el simple hecho de no tener /run/systemd/system.
+  detect_native_init || err "Este instalador necesita systemd o un init nativo reconocido (OpenRC, runit, s6 o dinit) en ${DISTRO_ID:-tu distro}. No se instalaran paquetes."
+  case "$INIT_SYS" in
+    openrc|runit|s6|dinit)
+      info "Derivada Arch detectada con init nativo $INIT_SYS; se usara el camino de Artix"
+      FAMILIA=artix
+      ;;
+    systemd)
+      err "${DISTRO_ID:-Tu distro} se ejecuta con systemd, pero no se detecto su directorio de runtime. No se instalaran paquetes."
+      ;;
+    *)
+      err "Init ${INIT_SYS:-desconocido} no compatible con ${DISTRO_ID:-tu distro}. No se instalaran paquetes."
+      ;;
+  esac
 elif [ "$FAMILIA" = "artix" ] || [ "$FAMILIA" = "alpine" ] || [ "$FAMILIA" = "slackware" ]; then
   detect_native_init || err "No se pudo identificar el init nativo de ${DISTRO_ID:-tu distro}. No se instalaran paquetes ni se cambiara el init."
   [ "$INIT_SYS" != "systemd" ] || err "${DISTRO_ID:-Tu distro} se ejecuta con systemd; este instalador no cambia ese init."

@@ -8,6 +8,12 @@ REPO_DIR=$(CDPATH= cd -- "$TEST_DIR/.." && pwd)
 INSTALLER="$REPO_DIR/install-dwl.sh"
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dwl-distro-tests.XXXXXX") || exit 1
 trap 'rm -rf "$TMP_ROOT"' EXIT HUP INT TERM
+# No depende de las señales de Arch/Artix del equipo que ejecuta las pruebas.
+DWL_ARCH_RELEASE="$TMP_ROOT/no-arch-release"
+DWL_ARTIX_RELEASE="$TMP_ROOT/no-artix-release"
+DWL_PACMAN_CONF="$TMP_ROOT/no-pacman.conf"
+DWL_PACMAN_DB="$TMP_ROOT/no-pacman-db"
+export DWL_ARCH_RELEASE DWL_ARTIX_RELEASE DWL_PACMAN_CONF DWL_PACMAN_DB
 MOCK_BIN="$TMP_ROOT/mock-bin"
 mkdir -p "$MOCK_BIN" || exit 1
 
@@ -102,17 +108,136 @@ test_common_derivatives(){
 }
 
 test_unknown_and_incompatible_derivatives(){
-  assert_distro artix-derivative 'artix arch' artix 2 || return 1
+  # Arch y Artix no se limitan a una lista de nombres conocidos.
+  assert_distro artix-derivative 'artix arch' artix 1 || return 1
+  assert_distro mystery-arch arch arch 1 || return 1
+  assert_distro another-unknown 'arch' arch 1 || return 1
+  assert_distro artix-unknown 'artix' artix 1 || return 1
+  assert_distro my-arch '' arch 1 || return 1
+  assert_distro my-artix '' artix 1 || return 1
+  # Las demás familias conservan el rechazo de derivadas no reconocidas.
   assert_distro alpine-derivative 'alpine' alpine 2 || return 1
   assert_distro slackware-derivative 'slackware' slackware 2 || return 1
   assert_distro funtoo gentoo funtoo 3 || return 1
   assert_distro funtoo-derivative 'funtoo gentoo' funtoo 3 || return 1
   assert_distro mystery 'debian ubuntu' debian 2 || return 1
-  assert_distro mystery-arch arch arch 2 || return 1
   assert_distro mystery-void void void 2 || return 1
   assert_distro mystery-gentoo gentoo gentoo 2 || return 1
   assert_distro mystery-fedora fedora fedora 2 || return 1
-  assert_distro mystery-devuan devuan devuan 2
+  assert_distro mystery-devuan devuan devuan 2 || return 1
+  # No se confunde una coincidencia parcial con el ID base arch.
+  assert_distro notarch 'notarch' unknown 2
+}
+
+test_arch_derivative_requirements(){
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro brand-new arch || exit 1
+    dwl_check_distro_compatibility || exit 1
+    [ "$ARCH_NATIVE_CANDIDATE" -eq 0 ]
+  ) || return 1
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$TMP_ROOT/no-systemd"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro brand-new arch || exit 1
+    dwl_check_distro_compatibility || exit 1
+    [ "$ARCH_NATIVE_CANDIDATE" -eq 1 ]
+  ) || return 1
+  (
+    PATH="$TMP_ROOT/no-commands"
+    export PATH
+    DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/no-ostree"
+    dwl_detect_distro brand-new arch || exit 1
+    if dwl_check_distro_compatibility; then exit 1; fi
+    case "$COMPAT_REASON" in *pacman*) exit 0 ;; *) exit 1 ;; esac
+  ) || return 1
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system"
+    DWL_OSTREE_BOOTED="$TMP_ROOT/ostree-marker"
+    : > "$DWL_OSTREE_BOOTED" || exit 1
+    dwl_detect_distro brand-new arch || exit 1
+    if dwl_check_distro_compatibility; then exit 1; fi
+    case "$COMPAT_REASON" in *ostree*) exit 0 ;; *) exit 1 ;; esac
+  )
+}
+
+test_arch_metadata_fallback(){
+  (
+    : > "$TMP_ROOT/arch-release" || exit 1
+    DWL_ARCH_RELEASE="$TMP_ROOT/arch-release"
+    DWL_ARTIX_RELEASE="$TMP_ROOT/no-artix-release"
+    DWL_PACMAN_CONF="$TMP_ROOT/no-pacman.conf"
+    export DWL_ARCH_RELEASE DWL_ARTIX_RELEASE DWL_PACMAN_CONF
+    assert_distro brand-new '' arch 1
+  ) || return 1
+  (
+    : > "$TMP_ROOT/pacman.conf" || exit 1
+    DWL_ARCH_RELEASE="$TMP_ROOT/no-arch-release"
+    DWL_ARTIX_RELEASE="$TMP_ROOT/no-artix-release"
+    DWL_PACMAN_CONF="$TMP_ROOT/pacman.conf"
+    export DWL_ARCH_RELEASE DWL_ARTIX_RELEASE DWL_PACMAN_CONF
+    assert_distro another-new 'vendor' arch 1
+  ) || return 1
+  (
+    : > "$TMP_ROOT/artix-release" || exit 1
+    DWL_ARCH_RELEASE="$TMP_ROOT/no-arch-release"
+    DWL_ARTIX_RELEASE="$TMP_ROOT/artix-release"
+    DWL_PACMAN_CONF="$TMP_ROOT/no-pacman.conf"
+    export DWL_ARCH_RELEASE DWL_ARTIX_RELEASE DWL_PACMAN_CONF
+    assert_distro another-new '' artix 1
+  ) || return 1
+  (
+    mkdir -p "$TMP_ROOT/pacman-db/filesystem-2026.12.27-1" || exit 1
+    DWL_ARCH_RELEASE="$TMP_ROOT/no-arch-release"
+    DWL_ARTIX_RELEASE="$TMP_ROOT/no-artix-release"
+    DWL_PACMAN_CONF="$TMP_ROOT/no-pacman.conf"
+    DWL_PACMAN_DB="$TMP_ROOT/pacman-db"
+    export DWL_ARCH_RELEASE DWL_ARTIX_RELEASE DWL_PACMAN_CONF DWL_PACMAN_DB
+    assert_distro brand-new '' arch 1
+  ) || return 1
+  (
+    PATH="$MOCK_BIN"
+    export PATH
+    # El ejecutable pacman, sin una senal del sistema, no basta.
+    assert_distro brand-new '' unknown 2
+  )
+}
+
+test_unknown_arch_systemd_reaches_sudo(){
+  for mode in like metadata; do
+    _case="$TMP_ROOT/arch-systemd-$mode"
+    mkdir -p "$_case" || return 1
+    _like=arch
+    _pacman_conf="$_case/no-pacman.conf"
+    if [ "$mode" = metadata ]; then
+      _like=
+      _pacman_conf="$_case/pacman.conf"
+      : > "$_pacman_conf" || return 1
+    fi
+    printf 'ID=brand-new\nID_LIKE="%s"\n' "$_like" > "$_case/os-release" || return 1
+    _calls="$_case/calls"; _out="$_case/out"
+    rm -f "$_calls"
+    if CALL_LOG="$_calls" DWL_OS_RELEASE="$_case/os-release" \
+      DWL_SYSTEMD_DIR="$SYSTEMD_ROOT/system" DWL_OSTREE_BOOTED="$_case/no-ostree" \
+      DWL_ARCH_RELEASE="$_case/no-arch-release" DWL_ARTIX_RELEASE="$_case/no-artix-release" \
+      DWL_PACMAN_CONF="$_pacman_conf" DWL_PACMAN_DB="$_case/no-pacman-db" DWL_NONINTERACTIVE=1 \
+      PATH="$MOCK_BIN:/usr/bin:/bin" sh "$INSTALLER" > "$_out" 2>&1; then
+      return 1
+    fi
+    assert_file_has "$_out" 'Necesitas privilegios de sudo' || return 1
+    if grep -E '^(pacman|dnf|apt-get|xbps-install|emerge|apk|slackpkg|installpkg|curl|wget|git) ' "$_calls" >/dev/null 2>&1; then
+      printf 'package or network command called before sudo for %s\n' "$mode" >&2
+      return 1
+    fi
+  done
 }
 
 test_known_derivative_requirements(){
@@ -249,7 +374,7 @@ test_ostree_rejected_before_privileges(){
 }
 
 test_new_families_reach_init_gate(){
-  for spec in 'artix openrc-init openrc' 'artix runit-init runit' 'artix s6-svscan s6' 'artix dinit dinit' 'alpine openrc-init openrc' 'slackware init slackware'; do
+  for spec in 'artix openrc-init openrc' 'artix runit-init runit' 'artix s6-svscan s6' 'artix dinit dinit' 'my-arch openrc-init openrc' 'my-arch runit-init runit' 'my-arch s6-svscan s6' 'my-arch dinit dinit' 'my-artix openrc-init openrc' 'alpine openrc-init openrc' 'slackware init slackware'; do
     set -- $spec
     _dist=$1; _pid=$2; _expected=$3
     _case="$TMP_ROOT/preflight-$_dist-$_pid"
@@ -305,6 +430,9 @@ test_systemd_is_rejected_before_sudo_for_new_families(){
 run_test 'Base distributions' test_base_distros
 run_test 'Common derivatives' test_common_derivatives
 run_test 'Unknown and incompatible derivatives' test_unknown_and_incompatible_derivatives
+run_test 'Arch derivative requirements' test_arch_derivative_requirements
+run_test 'Arch metadata fallback' test_arch_metadata_fallback
+run_test 'Unknown Arch with systemd reaches sudo' test_unknown_arch_systemd_reaches_sudo
 run_test 'Known derivative requirements' test_known_derivative_requirements
 run_test 'MX Linux requires systemd' test_mx_requires_systemd
 run_test 'Incompatible requirements are explained' test_incompatible_requirements_are_explained
