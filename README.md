@@ -1,10 +1,10 @@
 # dwl-instalador
 
-> ### VERSIÓN 1.0.47
+> ### VERSIÓN 1.0.48
 > - **Void Linux** (xbps + runit), **Arch Linux** (pacman + systemd), **Fedora 44 o superior** y **Nobara** (dnf + systemd), **Debian/Ubuntu** (apt + systemd), **Gentoo** (Portage + OpenRC o systemd), **Devuan** (APT/dpkg + sysvinit, OpenRC o runit), **Artix** (pacman + OpenRC, runit, s6 o dinit), **Alpine** (apk + OpenRC) y **Slackware** (slackpkg/installpkg + scripts rc.d). Admite cualquier derivada Arch/Artix identificada, sin una lista cerrada (ver **Derivadas**).
 > - **Probado** en Void, Arch, Fedora 44 (minimal) (y Nobara 44 KDE), Debian 13.7 y **Devuan (validación funcional en equipo real confirmada)**. **Gentoo, Artix, Alpine y Slackware siguen pendientes de validación funcional en VM limpias con cada init**; las pruebas con mocks no sustituyen esa validación. La detección de derivadas no equivale a validación funcional en cada distribución.
 > - **Funtoo y los sistemas inmutables (ostree) no están soportados.** Las derivadas Arch/Artix no necesitan figurar en una lista; las derivadas de Alpine/Slackware y las demás familias todavía requieren reconocimiento explícito. La detección no garantiza la compatibilidad funcional de cada distribución.
-> - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`; en Devuan también se compila desde fuente porque el paquete `libwlroots-0.20-dev` requiere `libsystemd-dev`, que no se instala. Con **libinput 1.33 o posterior**, la compilación aplica el parche upstream `34faf7a8` para compatibilizar `LIBINPUT_SWITCH_CAMERA_LENS_COVER` sin desactivar `-Werror`.
+> - **wlroots 0.20:** si los repositorios no lo traen, el instalador lo **compila desde fuente** (tarda varios minutos). En Gentoo se busca el slot `gui-libs/wlroots:0.20`; en Devuan también se compila desde fuente porque el paquete `libwlroots-0.20-dev` requiere `libsystemd-dev`, que no se instala. Antes de compilar dwl/dwlb se exige que `pkg-config` proporcione exactamente `wlroots-0.20` de la serie 0.20; no se acepta el nombre genérico ni otras series. Con **libinput 1.33 o posterior**, la compilación aplica el parche upstream `34faf7a8` para compatibilizar `LIBINPUT_SWITCH_CAMERA_LENS_COVER` sin desactivar `-Werror`.
 > - **Sesión:** si ya tienes un gestor de sesión (SDDM, GDM, LightDM…), el instalador te pregunta si lo cambia por greetd + tuigreet o si lo conserva. En el segundo caso, elige **dwl** en el menú de sesiones.
 > - Se recomiendan **20 GB libres** para evitar errores de almacenamiento.
 
@@ -18,7 +18,7 @@
 
 | Componente | Para qué sirve |
 |---|---|
-| **dwl** | El compositor (gestor de ventanas) Wayland. Versión fijada al commit `01db8ae` (dwl main) |
+| **dwl** | El compositor (gestor de ventanas) Wayland. Versión fijada al commit `01db8ae`; si el checkout o la verificación del commit fallan, el instalador se detiene en lugar de compilar otra versión |
 | **[dwlb](https://github.com/kolunmi/dwlb)** | La **barra** superior (tags, layout, estado) — autor: *kolunmi* |
 | **foot** | Emulador de terminal, con fondo transparente (alfa 0.75) |
 | **wmenu** | Lanzador de aplicaciones (el equivalente a dmenu) |
@@ -445,7 +445,7 @@ Las pruebas con mocks no sustituyen esa validación en el equipo.
 | SDDM o GDM no muestran dwl | Revisa que exista `/usr/share/wayland-sessions/dwl.desktop`. Si no aparece, vuelve a ejecutar el instalador |
 | Fedora / Nobara: la sesión dwl no abre o se queda en negro | Comprueba `ls -l /usr/local/bin/dwl /usr/local/bin/dwl-bin`. `dwl` debe pesar unos 47 bytes (envoltorio) y `dwl-bin` unos 300 KB. Si `dwl-bin` es muy pequeño, vuelve a compilar con `dwl-rebuild` |
 | Arch: `error: no se ha encontrado el paquete` | Ya no debería pasar: el instalador comprueba cada paquete antes de instalarlo y solo omite los que no existen. Verás un aviso `No estan en los repos, se omiten: …` |
-| Arch: `wlroots` no está en los repos | Lo detecta solo (prueba `wlroots0.20`, `0.19`, `0.18`…). Si no hay ninguno, lo compila desde fuente |
+| Arch: `wlroots` no está en los repos | Busca `wlroots0.20`. Si no está disponible, compila la serie 0.20 desde fuente; no sustituye por 0.19, 0.18 ni por el pkg-config genérico |
 | Gentoo: Portage no muestra un paquete | Ejecuta `sudo emerge --sync` y revisa que el repositorio y las keywords estén configurados. El instalador no cambia `ACCEPT_KEYWORDS` ni añade GURU por ti |
 | Gentoo OpenRC: `greetd` no arranca | Comprueba `sudo rc-status -a`, `sudo rc-service greetd status` y `sudo tail -n 30 /var/log/greetd.err.log` |
 | Arch: `[colors]: invalid section name` en foot | Usa una versión del instalador igual o posterior a la 1.0.20, o cambia en `~/.config/foot/foot.ini` la línea `[colors]` por `[colors-dark]` |
@@ -471,6 +471,7 @@ sh tests/distro-tests.sh
 sh tests/nonsystemd-tests.sh
 sh tests/slackware-tests.sh
 sh tests/session-tests.sh
+sh tests/source-tests.sh
 ```
 
 Las pruebas no necesitan root ni instalan paquetes. La suite `session-tests.sh`

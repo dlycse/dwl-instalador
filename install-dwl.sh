@@ -1,10 +1,10 @@
 #!/bin/sh
 # ============================================================
-# install-dwl v1.0.47 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
+# install-dwl v1.0.48 — Wayland con dwl + dwlb (Void, Arch, Fedora, Debian, Gentoo, Devuan, Artix, Alpine y Slackware)
 # ============================================================
 set +e
 
-VERSION="1.0.47"
+VERSION="1.0.48"
 BUILD="revision: derivadas Arch y Artix sin lista cerrada"
 
 DWL_SKIP_FIREFOX=${DWL_SKIP_FIREFOX:-0}
@@ -225,6 +225,38 @@ clone_source_to_home(){
   fi
   sudo -u "$REAL_USER" rm -rf "$_csh_stage"
   [ -d "$_csh_dest" ]
+}
+
+# Deja el repositorio exactamente en el commit fijado. Un clone normal puede
+# no contener un commit que ya no esta en ninguna rama; el fetch por SHA lo
+# recupera sin aceptar silenciosamente otra version. Quien la invoque debe
+# abortar si falla: compilar la rama por defecto produce binarios incompatibles.
+checkout_source_commit(){
+  _csc_commit=$1
+  _csc_name=$2
+  if ! sudo -u "$REAL_USER" git cat-file -e "${_csc_commit}^{commit}" 2>/dev/null; then
+    if ! sudo -u "$REAL_USER" git fetch -q origin "$_csc_commit" 2>/dev/null; then
+      warn "No se pudo obtener $_csc_name en $_csc_commit"
+      return 1
+    fi
+  fi
+  if ! sudo -u "$REAL_USER" git cat-file -e "${_csc_commit}^{commit}" 2>/dev/null; then
+    warn "El commit $_csc_commit de $_csc_name sigue sin estar disponible"
+    return 1
+  fi
+  if ! sudo -u "$REAL_USER" git checkout -q --detach "$_csc_commit" 2>/dev/null; then
+    warn "No se pudo fijar $_csc_name en $_csc_commit"
+    return 1
+  fi
+  _csc_head=$(sudo -u "$REAL_USER" git rev-parse HEAD 2>/dev/null) || {
+    warn "No se pudo verificar el HEAD de $_csc_name"
+    return 1
+  }
+  if [ "$_csc_head" != "$_csc_commit" ]; then
+    warn "El HEAD de $_csc_name es $_csc_head, no $_csc_commit"
+    return 1
+  fi
+  return 0
 }
 
 DWLB_FONT_SIZE=10
@@ -763,6 +795,23 @@ WLR_SERIE="0.20"
 WLR_MODO=""          # repo = viene de los repos de la distro; fuente = se compila
 WLR_REPO_VER=""
 WLR_PKG=""           # Nombre exacto del paquete seleccionado en el repositorio
+WLR_PC=""
+WLR_VERSION=""
+
+# Solo se acepta el pkg-config de la serie fijada por el commit de dwl. El
+# nombre generico y las series anteriores o posteriores no son interchangeables.
+check_wlr_pc(){
+  _cwp_pc="wlroots-$WLR_SERIE"
+  WLR_PC="$_cwp_pc"
+  WLR_VERSION=""
+  pkg-config --exists "$_cwp_pc" 2>/dev/null || return 1
+  WLR_VERSION=$(pkg-config --modversion "$_cwp_pc" 2>/dev/null) || return 1
+  case "$WLR_VERSION" in
+    "$WLR_SERIE"|"$WLR_SERIE".*) return 0 ;;
+  esac
+  return 1
+}
+
 wlr_repo_check(){
   WLR_REPO_VER=""
   WLR_PKG=""
@@ -4562,8 +4611,14 @@ if [ "$WLR_MODO" = fuente ]; then
   # distros; se exporta tambien para la compilacion posterior de dwl y dwlb.
   PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig:/usr/local/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
   export PKG_CONFIG_PATH
-  pkg-config --atleast-version="$WLR_SERIE.0" "wlroots-$WLR_SERIE" 2>/dev/null || err "pkg-config no encuentra wlroots-$WLR_SERIE tras compilarlo."
 fi
+
+# Validacion obligatoria antes de cualquier make de dwl o dwlb. No aceptamos
+# wlroots generico, 0.19 u otras series aunque pkg-config las encuentre.
+if ! check_wlr_pc; then
+  err "Se requiere wlroots-$WLR_SERIE visible para pkg-config (serie $WLR_SERIE). No se compilara dwl ni dwlb con otra version."
+fi
+ok "pkg-config de wlroots compatible: $WLR_PC ($WLR_VERSION)"
 
 # ---------- Permisos de usuario ----------
 # add_groups USUARIO grupo...: solo añade los grupos que existen (usermod aborta si uno falta)
@@ -4595,8 +4650,8 @@ fi
 cd "$REAL_HOME/dwl" || err "No se pudo entrar en $REAL_HOME/dwl"
 # Version fijada (1.0.35): dwl main en el commit que se verifico (anclas de config.def.h, dwl.c y config.mk).
 DWL_COMMIT="01db8aea354fe38dea5d4db82285d7dd51b99385"
-sudo -u "$REAL_USER" git cat-file -e "$DWL_COMMIT" 2>/dev/null || sudo -u "$REAL_USER" git fetch -q origin
-sudo -u "$REAL_USER" git checkout -q --detach "$DWL_COMMIT" || warn "No pude fijar dwl a $DWL_COMMIT: se usa el dwl que haya en ~/dwl."
+checkout_source_commit "$DWL_COMMIT" dwl || err "No se pudo fijar dwl en $DWL_COMMIT. No se compilara otra version."
+ok "dwl fijado en $DWL_COMMIT"
 
 # dwlb tambien se fija a un commit para que la barra no cambie de repente
 # entre ejecuciones del instalador.
@@ -4689,21 +4744,9 @@ apply_patch "quita Super+M y Super+T setlayout de dwl (solo Super+Space)" '/XKB_
 apply_patch "volumen con Super+rueda" \
   's|^\([[:space:]]*\){ 0, 0, NULL, {0} },|\1{ MODKEY, AxisUp,   spawn, SHCMD("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+") },\n\1{ MODKEY, AxisDown, spawn, SHCMD("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-") },\n\1{ 0, 0, NULL, {0} },|'
 
-# --- FIX 15: casar dwl con el wlroots REAL del sistema ---
-# dwl trae 'wlroots-0.20' (o 0.19...) escrito a fuego en config.mk.
-# Si tu distro trae otra serie, aqui se ajusta al que este instalado.
-WLR_PC=""
-for c in wlroots-0.20 wlroots-0.19 wlroots-0.18 wlroots-0.17 wlroots; do
-  if pkg-config --exists "$c" 2>/dev/null; then WLR_PC="$c"; break; fi
-done
-if [ -n "$WLR_PC" ]; then
-  ok "pkg-config de wlroots detectado: $WLR_PC"
-  sed -i -e "s/wlroots-0\.[0-9]*/$WLR_PC/g" \
-         -e "s/--cflags wlroots\([\`)]\| \)/--cflags $WLR_PC\1/g" \
-         -e "s/--libs wlroots\([\`)]\| \)/--libs $WLR_PC\1/g" config.mk
-else
-  warn "pkg-config no encuentra wlroots: dwl casi seguro fallara al compilar"
-fi
+# --- FIX 15: el commit fijado ya declara wlroots-0.20 ---
+# No reescribimos config.mk para aceptar otra serie: la validacion anterior
+# ya descarto wlroots generico y versiones incompatibles.
 
 # --- Parche IPC de dwl (pastilla del tag activo y [] = en la barra) ---
 # dwl upstream no tiene IPC: sin el parche dwlb no sabe que tags estan
@@ -4799,9 +4842,8 @@ if [ ! -d dwlb ]; then
 fi
 cd "$REAL_HOME/dwlb" || err "No se pudo entrar en $REAL_HOME/dwlb"
 # Fijar dwlb al commit conocido (y compatible con el parche de compatibilidad de arriba)
-sudo -u "$REAL_USER" git fetch -q origin 2>/dev/null
-sudo -u "$REAL_USER" git checkout -q --detach "$DWLB_COMMIT" 2>/dev/null \
-  || warn "No pude fijar dwlb a $DWLB_COMMIT: se usa la rama por defecto."
+checkout_source_commit "$DWLB_COMMIT" dwlb || err "No se pudo fijar dwlb en $DWLB_COMMIT. No se compilara otra version."
+ok "dwlb fijado en $DWLB_COMMIT"
 [ "$(stat -c %U . 2>/dev/null)" != "$REAL_USER" ] && sudo chown -R "$REAL_USER:$REAL_USER" .
 [ -f config.def.h ] && [ ! -f config.h ] && cp config.def.h config.h
 # Parche compatibilidad versiones nuevas de wayland
